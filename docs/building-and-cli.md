@@ -66,6 +66,29 @@ victory config
 
 Run `victory <command> --help` for every option.
 
+### Build a local first-scene prewarm preset
+
+With `RUST_LOG=info`, play through the first scene using a fresh QFV cache and
+retain the console output. `New-StartupPreset.ps1` matches the first pipeline
+binds in the log to that run's `pipelines/vk/vk-warm.txt`. Use the log from one
+launch and the record from its fresh cache. The default cutoff is ten seconds
+after the earliest sample over 3,000 draws per frame, an estimate of when the
+scene starts rendering. Graphics records with the same shader stages may
+include several pipeline states or attachment formats.
+
+```powershell
+.\scripts\New-StartupPreset.ps1 -Log D:\qfv-test\combined.log `
+    -Record D:\qfv-test\cache\pipelines\vk\vk-warm.txt `
+    -Output D:\qfv-test\first-scene.txt
+$env:VICTORY_PREWARM_LIST = 'D:\qfv-test\first-scene.txt'
+$env:VICTORY_PREWARM = 'compute'
+```
+
+Launch with those variables to use the generated list. Compare total time to
+the same scene with separate fresh caches and matching settings. The preset
+reflects that run and may miss pipelines from other saves or graphics settings.
+Keep the input logs, pipeline records, and generated preset outside the repository.
+
 ## Display and output switches
 
 Output sizes, black bars and the ultrawide patches are explained in [ultrawide.md](ultrawide.md), DLSS in [dlss.md](dlss.md).
