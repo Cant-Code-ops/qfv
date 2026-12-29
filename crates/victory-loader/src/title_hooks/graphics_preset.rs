@@ -35,13 +35,13 @@ const DESERIALIZE_FN: usize = 0x407_9490;
 
 /// Parser structure descriptors (`parStructure`) in `game_scarlett_master.exe` 1.0.2.1.
 const FW_GRAPHICS_DESC: usize = 0x6C3_7010;
-const FW_GRAPHICS_TBL_VA: u64 = 0x1_46C3_6978;
+const FW_GRAPHICS_TBL_RVA: usize = 0x6C3_6978;
 const FW_GRAPHICS_SIZE: u32 = 0x80;
 const FW_GRAPHICS_COUNT: u16 = 28;
 const FW_GRAPHICS_BASE: u32 = 0x450;
 
 const FW_ADVANCED_DESC: usize = 0x6C3_8580;
-const FW_ADVANCED_TBL_VA: u64 = 0x1_46C3_7318;
+const FW_ADVANCED_TBL_RVA: usize = 0x6C3_7318;
 const FW_ADVANCED_SIZE: u32 = 0x148;
 const FW_ADVANCED_COUNT: u16 = 80;
 const FW_ADVANCED_BASE: u32 = 0x4D0;
@@ -192,17 +192,18 @@ fn validate_desc_header(
     image: Image,
     what: &'static str,
     desc_rva: usize,
-    tbl_va: u64,
+    tbl_rva: usize,
     struct_size: u32,
     member_count: u16,
 ) -> Result<usize, Refused> {
     let got_tbl = read_u64(image, desc_rva + 0x08).ok_or(Refused::Outside(what, desc_rva))?;
     let got_size = read_u32(image, desc_rva + 0x14).ok_or(Refused::Outside(what, desc_rva))?;
-    if got_tbl != tbl_va || got_size != struct_size {
+    // At runtime Windows ASLR relocates pointers in `.rdata`/`.data` to `image.base + rva`,
+    // whereas offline dry-run images keep the preferred image base (`image.base` = `0x1_4000_0000`).
+    let expected_tbl_va = (image.base as u64).wrapping_add(tbl_rva as u64);
+    if got_tbl != expected_tbl_va || got_size != struct_size {
         return Err(Refused::Differs(what, desc_rva));
     }
-    let tbl_rva = usize::try_from(tbl_va.saturating_sub(0x1_4000_0000))
-        .map_err(|_| Refused::Outside(what, desc_rva))?;
     let got_ver = read_u8(image, tbl_rva).ok_or(Refused::Outside(what, tbl_rva))?;
     let got_count = read_u16(image, tbl_rva + 1).ok_or(Refused::Outside(what, tbl_rva))?;
     if got_ver != PAR_TBL_VER || got_count != member_count {
@@ -233,7 +234,7 @@ fn validate_all(image: Image) -> Result<(), Refused> {
         image,
         "FW_GRAPHICS",
         FW_GRAPHICS_DESC,
-        FW_GRAPHICS_TBL_VA,
+        FW_GRAPHICS_TBL_RVA,
         FW_GRAPHICS_SIZE,
         FW_GRAPHICS_COUNT,
     )?;
@@ -241,7 +242,7 @@ fn validate_all(image: Image) -> Result<(), Refused> {
         image,
         "FW_ADVANCED",
         FW_ADVANCED_DESC,
-        FW_ADVANCED_TBL_VA,
+        FW_ADVANCED_TBL_RVA,
         FW_ADVANCED_SIZE,
         FW_ADVANCED_COUNT,
     )?;
@@ -423,5 +424,44 @@ mod tests {
         for spec in &UNTOUCHED_VALIDATED {
             assert_eq!(read(spec.abs_off), 0xAAAA_AAAA, "{}", spec.label);
         }
+    }
+
+    #[test]
+    fn validate_desc_header_respects_aslr_relocated_base() {
+        let mut img = vec![0u8; 0x200];
+        let aslr_base: usize = 0x7FFC_BC5F_0000;
+        let desc_rva: usize = 0x40;
+        let tbl_rva: usize = 0x100;
+        let relocated_tbl = (aslr_base as u64) + (tbl_rva as u64);
+        img[desc_rva + 0x08..desc_rva + 0x10].copy_from_slice(&relocated_tbl.to_le_bytes());
+        img[desc_rva + 0x14..desc_rva + 0x18].copy_from_slice(&FW_GRAPHICS_SIZE.to_le_bytes());
+        img[tbl_rva] = PAR_TBL_VER;
+        img[tbl_rva + 1..tbl_rva + 3].copy_from_slice(&FW_GRAPHICS_COUNT.to_le_bytes());
+
+        let image = Image::copy(aslr_base, &img);
+        assert_eq!(
+            validate_desc_header(
+                image,
+                "FW_GRAPHICS",
+                desc_rva,
+                tbl_rva,
+                FW_GRAPHICS_SIZE,
+                FW_GRAPHICS_COUNT
+            ),
+            Ok(tbl_rva)
+        );
+        // Unrelocated preferred VA must fail when image.base is relocated.
+        let wrong_base = Image::copy(0x1_4000_0000, &img);
+        assert_eq!(
+            validate_desc_header(
+                wrong_base,
+                "FW_GRAPHICS",
+                desc_rva,
+                tbl_rva,
+                FW_GRAPHICS_SIZE,
+                FW_GRAPHICS_COUNT
+            ),
+            Err(Refused::Differs("FW_GRAPHICS", desc_rva))
+        );
     }
 }
