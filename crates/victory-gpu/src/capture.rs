@@ -308,6 +308,75 @@ pub(crate) fn save_as(name: &str, width: u32, height: u32, pitch: usize, bgra: b
             }
         }
     }
+    let png = png_rgb(w, h, &raw);
+    let path = folder.join(format!("{name}.png"));
+    match std::fs::write(&path, png) {
+        Ok(()) => tracing::info!(path = %path.display(), "frame saved"),
+        Err(e) => tracing::warn!(error = %e, path = %path.display(), "frame not saved"),
+    }
+}
+
+// ---- the title's own screenshot -------------------------------------------
+
+/// Where the next presented frame goes as the title's screenshot
+/// ([`photo_ask`]).
+static PHOTO: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+/// Whether [`PHOTO`] holds a path (asked at every present).
+static PHOTO_ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The title took a screenshot (`XAppCaptureTakeScreenshot`, the photo
+/// studio's save): the next frame presented is saved whole as an 8-bit PNG
+/// at `path`. A second call before that frame replaces the first.
+pub fn photo_ask(path: PathBuf) {
+    *PHOTO.lock().unwrap_or_else(|e| e.into_inner()) = Some(path);
+    PHOTO_ASKED.store(true, std::sync::atomic::Ordering::Release);
+}
+
+/// Whether a present has a screenshot to save.
+#[inline]
+pub(crate) fn photo_asked() -> bool {
+    PHOTO_ASKED.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// The screenshot's path, once.
+pub(crate) fn photo_take() -> Option<PathBuf> {
+    if !PHOTO_ASKED.swap(false, std::sync::atomic::Ordering::AcqRel) {
+        return None;
+    }
+    PHOTO.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+/// Saves RGBA rows (`width * 4` bytes each) at `path`, at their own size.
+pub(crate) fn save_photo(path: &std::path::Path, width: u32, height: u32, rgba: &[u8]) {
+    let (w, h) = (width as usize, height as usize);
+    if w == 0 || h == 0 || rgba.len() < w * h * 4 {
+        tracing::warn!(
+            width,
+            height,
+            bytes = rgba.len(),
+            "screenshot not saved: a short frame"
+        );
+        return;
+    }
+    let mut raw = Vec::with_capacity((w * 3 + 1) * h);
+    for row in rgba.chunks_exact(w * 4).take(h) {
+        raw.push(0);
+        for p in row.chunks_exact(4) {
+            raw.extend_from_slice(&p[..3]);
+        }
+    }
+    let png = png_rgb(width, height, &raw);
+    if let Some(folder) = path.parent() {
+        let _ = std::fs::create_dir_all(folder);
+    }
+    match std::fs::write(path, png) {
+        Ok(()) => tracing::info!(path = %path.display(), width, height, "screenshot saved"),
+        Err(e) => tracing::warn!(error = %e, path = %path.display(), "screenshot not saved"),
+    }
+}
+
+/// An 8-bit RGB PNG of `raw`: each row a filter byte 0, then its pixels.
+fn png_rgb(w: u32, h: u32, raw: &[u8]) -> Vec<u8> {
     let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
     let mut header = Vec::new();
     header.extend(w.to_be_bytes());
@@ -315,15 +384,11 @@ pub(crate) fn save_as(name: &str, width: u32, height: u32, pitch: usize, bgra: b
     header.extend([8, 2, 0, 0, 0]); // 8-bit RGB
     chunk(&mut png, b"IHDR", &header);
     let mut compressed = vec![0u8; zlib_rs::compress_bound(raw.len())];
-    let (idat, rc) = zlib_rs::compress_slice(&mut compressed, &raw, zlib_rs::DeflateConfig::new(3));
+    let (idat, rc) = zlib_rs::compress_slice(&mut compressed, raw, zlib_rs::DeflateConfig::new(3));
     debug_assert_eq!(rc, zlib_rs::ReturnCode::Ok);
     chunk(&mut png, b"IDAT", idat);
     chunk(&mut png, b"IEND", &[]);
-    let path = folder.join(format!("{name}.png"));
-    match std::fs::write(&path, png) {
-        Ok(()) => tracing::info!(path = %path.display(), "frame saved"),
-        Err(e) => tracing::warn!(error = %e, path = %path.display(), "frame not saved"),
-    }
+    png
 }
 
 fn chunk(png: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {

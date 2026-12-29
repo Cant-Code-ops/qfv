@@ -143,13 +143,122 @@ fn last_error() -> HRESULT {
     (0x8007_0000 | (code & 0xffff)) as i32
 }
 
-// shortcut: screenshots fail as if capture were unavailable. Taking one needs
-// a hook in the GPU side: the last presented frame read back as BGRA8 (size,
-// row pitch, bytes) on request, e.g. `victory_gpu::last_frame() ->
-// Option<Frame>`, copied from the back buffer after `PresentX`.
-extern "system" fn take_screenshot(_: This, _user: *const c_void, _result: *mut c_void) -> HRESULT {
-    tracing::info!("screenshot not taken");
-    NOT_SUPPORTED
+/// `XAppCaptureTakeScreenshotResult`: the capture's local id, a string, and
+/// the formats it was saved in.
+#[repr(C)]
+struct Screenshot {
+    local_id: [u8; 250],
+    formats: u16,
+}
+
+const _: () = assert!(std::mem::size_of::<Screenshot>() == 252);
+
+/// `XAppCaptureScreenshotFormatFlag::SDR`.
+const SCREENSHOT_SDR: u16 = 1;
+
+impl Screenshot {
+    /// One saved as SDR under `id` (cut to fit, with its end).
+    fn new(id: &str) -> Screenshot {
+        let mut local_id = [0u8; 250];
+        let n = id.len().min(local_id.len() - 1);
+        local_id[..n].copy_from_slice(&id.as_bytes()[..n]);
+        Screenshot {
+            local_id,
+            formats: SCREENSHOT_SDR,
+        }
+    }
+}
+
+/// Whether the title's screenshots are taken (`VICTORY_PHOTO_SAVE`, on; `=0`
+/// / `off`: the call fails as if capture were unavailable, as it did).
+fn photo_save_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| photo_save_for(std::env::var("VICTORY_PHOTO_SAVE").ok().as_deref()))
+}
+
+fn photo_save_for(env: Option<&str>) -> bool {
+    !matches!(
+        env.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
+        Some("0" | "off")
+    )
+}
+
+/// The folder the title's screenshots go to: `VICTORY_PHOTO_DIR`, else
+/// `Pictures\QFV` in the user's folder.
+fn photo_folder() -> Option<std::path::PathBuf> {
+    photo_folder_for(
+        std::env::var_os("VICTORY_PHOTO_DIR"),
+        std::env::var_os("USERPROFILE"),
+    )
+}
+
+fn photo_folder_for(
+    dir: Option<std::ffi::OsString>,
+    profile: Option<std::ffi::OsString>,
+) -> Option<std::path::PathBuf> {
+    if let Some(dir) = dir.filter(|d| !d.is_empty()) {
+        return Some(dir.into());
+    }
+    profile
+        .filter(|p| !p.is_empty())
+        .map(|p| std::path::PathBuf::from(p).join("Pictures").join("QFV"))
+}
+
+/// A screenshot's id from the local time: `2026-12-29_01-02-03-456`.
+fn photo_id(t: [u16; 7]) -> String {
+    let [year, month, day, hour, minute, second, ms] = t;
+    format!("{year:04}-{month:02}-{day:02}_{hour:02}-{minute:02}-{second:02}-{ms:03}")
+}
+
+/// Year, month, day, hour, minute, second and millisecond, local.
+#[cfg(windows)]
+fn local_time() -> [u16; 7] {
+    // SAFETY: a plain struct of integers, zeroed, then filled by the call.
+    let t = unsafe {
+        let mut t: windows_sys::Win32::Foundation::SYSTEMTIME = std::mem::zeroed();
+        windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t);
+        t
+    };
+    [
+        t.wYear,
+        t.wMonth,
+        t.wDay,
+        t.wHour,
+        t.wMinute,
+        t.wSecond,
+        t.wMilliseconds,
+    ]
+}
+
+#[cfg(not(windows))]
+fn local_time() -> [u16; 7] {
+    [0; 7]
+}
+
+/// `XAppCaptureTakeScreenshot` (the photo studio's save): the next frame
+/// presented is saved as `<id>.png` in [`photo_folder`]
+/// (`victory_gpu::save_next_frame`), and the title is told it was taken, in
+/// SDR, under that id. Before, the call failed and the title said the photo
+/// could not be saved. After ka1qux/clancy-larp (GPL-3.0-or-later), commit
+/// 9b2007f1122a, `crates/clancy-hle/src/modules/display.rs`, and
+/// recompdev/tequila (GPL-3.0-or-later), commit 054dedc77d by Marc Mas,
+/// `crates/larp-hle/src/modules/display.rs` (the result's layout and its SDR
+/// format). Written afresh; no code of them is used.
+extern "system" fn take_screenshot(_: This, _user: *const c_void, result: *mut c_void) -> HRESULT {
+    let folder = if photo_save_on() {
+        photo_folder()
+    } else {
+        None
+    };
+    let Some(folder) = folder else {
+        tracing::info!("screenshot not taken");
+        return NOT_SUPPORTED;
+    };
+    let id = photo_id(local_time());
+    let path = folder.join(format!("{id}.png"));
+    tracing::info!(path = %path.display(), "screenshot asked for by the title");
+    victory_gpu::save_next_frame(path);
+    put(result.cast(), Screenshot::new(&id))
 }
 
 static HDR_VTABLE: Methods<5> = Methods([
@@ -177,13 +286,25 @@ static SHELL_VTABLE: Methods<4> = Methods([
     launch_uri as *const (),
 ]);
 
-static CAPTURE_VTABLE: Methods<6> = Methods([
+// Slots past 0x28 answer "not implemented": a title that goes on to read a
+// capture back must not call past the table.
+static CAPTURE_VTABLE: Methods<16> = Methods([
     missing::<0> as *const (),
     add_ref as *const (),
     add_ref as *const (),
     missing::<3> as *const (),    // 0x18 diagnostic screenshot
     missing::<4> as *const (),    // 0x20 diagnostic clip
     take_screenshot as *const (), // 0x28
+    missing::<6> as *const (),
+    missing::<7> as *const (),
+    missing::<8> as *const (),
+    missing::<9> as *const (),
+    missing::<10> as *const (),
+    missing::<11> as *const (),
+    missing::<12> as *const (),
+    missing::<13> as *const (),
+    missing::<14> as *const (),
+    missing::<15> as *const (),
 ]);
 
 #[cfg(all(test, windows))]
@@ -224,5 +345,52 @@ mod tests {
         );
         assert!(!handle.is_null());
         method::<Close>(&SHELL_OBJECT, 0x28)(&SHELL_OBJECT, handle);
+    }
+
+    #[test]
+    fn a_screenshot_is_named_and_said_to_be_sdr() {
+        let s = Screenshot::new("2026-12-29_01-02-03-456");
+        assert_eq!(&s.local_id[..23], b"2026-12-29_01-02-03-456");
+        assert!(s.local_id[23..].iter().all(|b| *b == 0));
+        assert_eq!(s.formats, SCREENSHOT_SDR);
+        // A longer id is cut, and still ends.
+        let long = "x".repeat(400);
+        let s = Screenshot::new(&long);
+        assert_eq!(s.local_id[248], b'x');
+        assert_eq!(s.local_id[249], 0);
+        assert_eq!(
+            photo_id([2026, 12, 29, 1, 2, 3, 45]),
+            "2026-12-29_01-02-03-045"
+        );
+    }
+
+    #[test]
+    fn screenshots_go_to_the_named_folder_or_pictures() {
+        let os = |s: &str| Some(std::ffi::OsString::from(s));
+        assert_eq!(
+            photo_folder_for(os("D:\\shots"), os("C:\\Users\\a")),
+            Some("D:\\shots".into())
+        );
+        assert_eq!(
+            photo_folder_for(None, os("C:\\Users\\a")),
+            Some(
+                std::path::PathBuf::from("C:\\Users\\a")
+                    .join("Pictures")
+                    .join("QFV")
+            )
+        );
+        assert_eq!(
+            photo_folder_for(os(""), os("C:\\Users\\a")),
+            Some(
+                std::path::PathBuf::from("C:\\Users\\a")
+                    .join("Pictures")
+                    .join("QFV")
+            )
+        );
+        assert_eq!(photo_folder_for(None, None), None);
+        assert!(photo_save_for(None));
+        assert!(photo_save_for(Some("1")));
+        assert!(!photo_save_for(Some("0")));
+        assert!(!photo_save_for(Some(" Off ")));
     }
 }

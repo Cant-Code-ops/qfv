@@ -124,6 +124,8 @@ Output sizes, black bars and the ultrawide patches are explained in [ultrawide.m
 | Variable | Effect |
 |----------|--------|
 | `VICTORY_PHOTO_BACK=0` | Do not copy the phone camera's picture back into the game's memory: its photos are then black. A list of `<width>x<height>f<DXGI format>` names other render targets to copy back (`1` or unset: `960x536f28`) |
+| `VICTORY_PHOTO_SAVE=0` | Do not take the title's screenshots: the photo studio then says the photo could not be saved, as before. Unset or `1`: the frame is saved as a full-size PNG, named by the local time |
+| `VICTORY_PHOTO_DIR=<folder>` | Where the photo studio's pictures go (unset: `Pictures\QFV` in the user's folder) |
 | `VICTORY_GRAPHICS_PRESET=ps5-pro\|ps5-pro:med-stream\|ps5-pro:high-stream\|ps5\|stock\|0` | Opt-in engine graphics preset applied after the console preset deserializes (default off). `ps5-pro` / `ps5-pro:med-stream` applies the hardened PS5 Pro tiers (BVH Ultra, GI High, remaining core tiers High, texture streaming Medium, RT shadows clamped Low, char/vehicle textures kept at console Ultra) and enlarges the render target heap (3840 MiB floor) and alias pool (896 MiB floor). `ps5-pro:high-stream` raises texture streaming to High. `ps5` is an informational alias that keeps stock Series X tiers. |
 
 ## Diagnostics & debugging

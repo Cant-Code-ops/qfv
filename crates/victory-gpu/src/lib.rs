@@ -197,6 +197,10 @@ mod budget;
 mod bytes;
 #[cfg(windows)]
 mod capture;
+#[cfg(windows)]
+pub use capture::photo_ask as save_next_frame;
+#[cfg(not(windows))]
+pub fn save_next_frame(_path: std::path::PathBuf) {}
 pub mod console;
 #[cfg(all(windows, feature = "diagnostics"))]
 mod copystat;

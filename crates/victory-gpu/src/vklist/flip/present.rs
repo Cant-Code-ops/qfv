@@ -91,6 +91,17 @@ pub(crate) fn present(graphics: bool, frame: u64, scene: Scene, ui: Option<crate
         crate::streamline::record::probe_report(b, after, frame);
         say_tiny_floats(b, after, frame);
     }
+    // The title's own screenshot: this frame, as it was presented.
+    if let Some(path) = crate::capture::photo_take() {
+        photo(
+            b,
+            &t,
+            queued.unwrap_or_default(),
+            frame,
+            scene.color_space,
+            &path,
+        );
+    }
 }
 
 /// T2.3 v2 phase B: what the title's half of
@@ -121,7 +132,8 @@ pub(crate) fn present_split(
     let Some(b) = super::super::active() else {
         return PresentSplit::Done;
     };
-    if crate::capture::wanted(frame) || attached_window().is_none() {
+    if crate::capture::wanted(frame) || crate::capture::photo_asked() || attached_window().is_none()
+    {
         return PresentSplit::Inline;
     }
     if !graphics {

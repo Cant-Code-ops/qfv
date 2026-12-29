@@ -170,14 +170,20 @@ pub(in crate::vklist) fn to_rgba8(format: vk::Format, bytes: &[u8]) -> Option<Ve
     })
 }
 
-/// Reads `t` back once `after` has passed and saves it
-/// (`frame-<frame>.png`).
-pub(super) fn capture(b: &Backend, t: &VkTexture, after: GpuEpoch, frame: u64, color_space: u32) {
+/// `t` as 8-bit RGBA once `after` has passed, as a picture of it should
+/// look.
+fn picture_rgba(
+    b: &Backend,
+    t: &VkTexture,
+    after: GpuEpoch,
+    frame: u64,
+    color_space: u32,
+) -> Option<Vec<u8>> {
     // Wave B: a PQ (HDR10) frame's raw code values would look washed out
     // in a PNG: decoded to light, tone-mapped and sRGB-encoded instead
     // (`victory_vk::hdr::PqToSdr`, paper white as SDR white).
     let format = t.texture().format;
-    let rgba = if victory_vk::hdr::is_hdr10(color_space) && victory_vk::hdr::ten_bit(format) {
+    if victory_vk::hdr::is_hdr10(color_space) && victory_vk::hdr::ten_bit(format) {
         let paper = b
             .hdr
             .map_or_else(crate::hdr::paper_white, |l| l.paper_white_nits);
@@ -186,7 +192,31 @@ pub(super) fn capture(b: &Backend, t: &VkTexture, after: GpuEpoch, frame: u64, c
         })
     } else {
         read_rgba(b, t, after, frame)
+    }
+}
+
+/// The title's screenshot (`crate::capture::photo_ask`): `t` read back once
+/// `after` has passed and saved whole at `path`.
+pub(super) fn photo(
+    b: &Backend,
+    t: &VkTexture,
+    after: GpuEpoch,
+    frame: u64,
+    color_space: u32,
+    path: &std::path::Path,
+) {
+    let Some(rgba) = picture_rgba(b, t, after, frame, color_space) else {
+        tracing::warn!(frame, path = %path.display(), "screenshot not saved: the frame could not be read");
+        return;
     };
+    let extent = extent_of(t);
+    crate::capture::save_photo(path, extent.width, extent.height, &rgba);
+}
+
+/// Reads `t` back once `after` has passed and saves it
+/// (`frame-<frame>.png`).
+pub(super) fn capture(b: &Backend, t: &VkTexture, after: GpuEpoch, frame: u64, color_space: u32) {
+    let rgba = picture_rgba(b, t, after, frame, color_space);
     let Some(rgba) = rgba else {
         return;
     };
