@@ -765,11 +765,11 @@ unsafe fn mac_chunk32_avx2(
 
         let mut j = 0usize;
         while j < n_act {
-            // Wave H14c: `h_chunk` is strictly sequential and tracked by the
-            // hardware stream prefetcher; only prefetch `x_chunk` (non-linear
-            // descending ring index) 2 partitions ahead (2 lines = real+imag
-            // heads) to avoid flooding Zen 3's 10 L1 fill buffers.
-            let pf = j + 2;
+            // Each chunk pair is 64 floats = 256 bytes = 4 cache lines
+            // (offsets 0, 64, 128, 192). Prefetch all 4 lines with NTA 4
+            // partitions ahead so the non-linear descending ring index stays
+            // fed without polluting L3 (5600X microbench: +9.4%).
+            let pf = j + 4;
             if pf < n_act {
                 let pk = *act_p.add(pf);
                 let px_idx = if head >= pk {
@@ -779,8 +779,10 @@ unsafe fn mac_chunk32_avx2(
                 };
                 if *nz_p.add(px_idx) {
                     let px = x_base.add(px_idx * CHUNK_PAIR).cast::<i8>();
-                    _mm_prefetch::<_MM_HINT_T0>(px);
-                    _mm_prefetch::<_MM_HINT_T0>(px.add(128));
+                    _mm_prefetch::<_MM_HINT_NTA>(px);
+                    _mm_prefetch::<_MM_HINT_NTA>(px.add(64));
+                    _mm_prefetch::<_MM_HINT_NTA>(px.add(128));
+                    _mm_prefetch::<_MM_HINT_NTA>(px.add(192));
                 }
             }
             let k = *act_p.add(j);

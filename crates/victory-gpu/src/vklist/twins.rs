@@ -395,8 +395,9 @@ pub(super) fn twin_uses_into(
             return;
         };
         crate::vk_texback::note(back, &tex);
-        // (Few are pooled: no reference to the others.)
+        // (Few are pooled: check lock-free mirror before taking `cur.read()`.)
         if alias_on
+            && tex.is_aliased()
             && let Some(img) = tex.texture_if(|i| i.alias().is_some())
             && !pooled.iter().any(|o| Arc::ptr_eq(o, &img))
         {

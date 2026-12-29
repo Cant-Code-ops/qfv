@@ -410,8 +410,9 @@ pub(super) fn pooled_uavs_into(
         let Some((_, tex)) = table_uav_texture(roots, slot, offset) else {
             return;
         };
-        // (Few are pooled: no reference to the others.)
-        if let Some(img) = tex.texture_if(|i| i.alias().is_some())
+        // (Few are pooled: check lock-free mirror before taking `cur.read()`.)
+        if tex.is_aliased()
+            && let Some(img) = tex.texture_if(|i| i.alias().is_some())
             && !out.iter().any(|o| Arc::ptr_eq(o, &img))
         {
             out.push(img);

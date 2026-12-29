@@ -217,11 +217,13 @@ pub(super) fn handle_texture(key: TexKey, image: Arc<TexImage>) -> Arc<VkTexture
     let id = u64::from(next_id());
     let first = image.first_level;
     let raw = vk::Handle::as_raw(image.image);
+    let aliased = image.alias().is_some();
     Arc::new(VkTexture {
         id,
         key,
         first: AtomicU32::new(first),
         cur_image: AtomicU64::new(raw),
+        cur_aliased: AtomicBool::new(aliased),
         swaps: AtomicU32::new(0),
         queued: AtomicBool::new(false),
         cur: RwLock::new(image),

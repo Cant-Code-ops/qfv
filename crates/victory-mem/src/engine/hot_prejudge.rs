@@ -307,7 +307,7 @@ unsafe fn prefetch_run_head(
     k: usize,
     lines: usize,
 ) {
-    use std::arch::x86_64::{_MM_HINT_T1, _mm_prefetch};
+    use std::arch::x86_64::{_MM_HINT_NTA, _mm_prefetch};
     let r = runs[k];
     let p = base[idx[k]];
     if p == 0 || r.len == 0 || u64::from(r.offset) + u64::from(r.len) > PAGE {
@@ -317,9 +317,9 @@ unsafe fn prefetch_run_head(
     let max_off = (r.len as usize).min(lines * 64);
     let mut off = 0usize;
     while off < max_off {
-        // SAFETY: `prefetcht1` is an L2 cache hint that never faults and avoids
-        // evicting active lines of the current run from the 32 KiB L1D cache.
-        unsafe { _mm_prefetch::<_MM_HINT_T1>(ptr.wrapping_add(off)) };
+        // SAFETY: `prefetchnta` is a non-temporal hint that never faults and
+        // avoids polluting the 32 MB L3 while streaming hot units.
+        unsafe { _mm_prefetch::<_MM_HINT_NTA>(ptr.wrapping_add(off)) };
         off += 64;
     }
 }

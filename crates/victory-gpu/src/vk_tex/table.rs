@@ -491,14 +491,19 @@ impl Textures {
                 );
             self.class_c_refresh.register(TextureId(engine_id), h, card);
         }
+        let cur_img = TexImage::new(made, self.dead.clone());
+        let cur_aliased = cur_img.alias().is_some();
+        let cur_raw = vk::Handle::as_raw(cur_img.image);
+        let cur_first = cur_img.first_level;
         Ok(Arc::new(VkTexture {
             id,
             key,
-            first: AtomicU32::new(made.first_level),
-            cur_image: AtomicU64::new(vk::Handle::as_raw(made.image)),
+            first: AtomicU32::new(cur_first),
+            cur_image: AtomicU64::new(cur_raw),
+            cur_aliased: AtomicBool::new(cur_aliased),
             swaps: AtomicU32::new(0),
             queued: AtomicBool::new(false),
-            cur: RwLock::new(TexImage::new(made, self.dead.clone())),
+            cur: RwLock::new(cur_img),
             last: OnceLock::new(),
             dead: self.dead.clone(),
             class,
@@ -539,7 +544,10 @@ impl Textures {
         use std::hash::{Hash, Hasher};
         let mut h = victory_mem::fxhash::FxHasher::default();
         key.hash(&mut h);
-        &self.fast_slots.0[(h.finish() as usize) & (FAST_SLOT_SHARDS - 1)].0
+        // Shift out low bits: aligned `TexKey::Resource(addr)` pointers share
+        // low bits after FxHash's multiply (256 B-aligned keys all mapped to
+        // shard 0!), and hashbrown also uses the low bits for its bucket index.
+        &self.fast_slots.0[((h.finish() >> 24) as usize) & (FAST_SLOT_SHARDS - 1)].0
     }
 
     #[cfg(test)]

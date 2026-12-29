@@ -17,6 +17,9 @@ pub(crate) struct VkTexture {
     pub(super) cur: RwLock<Arc<TexImage>>,
     /// Wave 23: raw handle of `cur.image`, readable lock-free by `texture_view_fast`.
     pub(super) cur_image: AtomicU64,
+    /// Mirror of `cur.alias().is_some()` so `twin_uses_into` / `pooled_uavs_into`
+    /// skip taking `cur.read()` on the vast majority of non-aliased UAVs.
+    pub(super) cur_aliased: AtomicBool,
     /// T2.1b: [`VkTexture::swap_image`] calls so far (bumped before the
     /// image changes). XLAT-2's texture entries keep it with the image they
     /// wrote: a swap (even one back to a reused handle) drops them.
@@ -242,6 +245,12 @@ impl VkTexture {
         ask(&cur).then(|| cur.clone())
     }
 
+    /// Lock-free mirror of `self.texture().alias().is_some()`.
+    #[inline]
+    pub(crate) fn is_aliased(&self) -> bool {
+        self.cur_aliased.load(Acquire)
+    }
+
     /// Wave 23: current `vk::Image` handle readable lock-free.
     /// vk-repoint-res-cut: `SeqCst` (a plain load on x86), paired with
     /// [`Self::swap_image`]'s store and `vkdesc`'s shard mask: a writer that
@@ -273,6 +282,7 @@ impl VkTexture {
         let first = new.first_level;
         let raw_img = vk::Handle::as_raw(new.image);
         let new = TexImage::new(new, self.dead.clone());
+        let aliased = new.alias().is_some();
         self.swaps.fetch_add(1, AcqRel);
         let old = std::mem::replace(
             &mut *self.cur.write().unwrap_or_else(|e| e.into_inner()),
@@ -281,6 +291,7 @@ impl VkTexture {
         // vk-repoint-res-cut: `SeqCst` ([`Self::current_image`]).
         self.cur_image
             .store(raw_img, std::sync::atomic::Ordering::SeqCst);
+        self.cur_aliased.store(aliased, Release);
         self.first.store(first, Relaxed);
         if first > 0 {
             mark_shrunk(self.texture_id());

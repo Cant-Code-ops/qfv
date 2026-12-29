@@ -52,6 +52,26 @@ impl Hasher for FxHasher {
         self.add(i as u64);
     }
     #[inline]
+    fn write_i8(&mut self, i: i8) {
+        self.add(i as u8 as u64);
+    }
+    #[inline]
+    fn write_i16(&mut self, i: i16) {
+        self.add(i as u16 as u64);
+    }
+    #[inline]
+    fn write_i32(&mut self, i: i32) {
+        self.add(i as u32 as u64);
+    }
+    #[inline]
+    fn write_i64(&mut self, i: i64) {
+        self.add(i as u64);
+    }
+    #[inline]
+    fn write_isize(&mut self, i: isize) {
+        self.add(i as u64);
+    }
+    #[inline]
     fn finish(&self) -> u64 {
         self.hash
     }
@@ -143,6 +163,41 @@ impl Hasher for SwitchHasher {
         }
     }
     #[inline]
+    fn write_i8(&mut self, i: i8) {
+        match self {
+            SwitchHasher::Fx(h) => h.write_i8(i),
+            SwitchHasher::Sip(h) => h.write_i8(i),
+        }
+    }
+    #[inline]
+    fn write_i16(&mut self, i: i16) {
+        match self {
+            SwitchHasher::Fx(h) => h.write_i16(i),
+            SwitchHasher::Sip(h) => h.write_i16(i),
+        }
+    }
+    #[inline]
+    fn write_i32(&mut self, i: i32) {
+        match self {
+            SwitchHasher::Fx(h) => h.write_i32(i),
+            SwitchHasher::Sip(h) => h.write_i32(i),
+        }
+    }
+    #[inline]
+    fn write_i64(&mut self, i: i64) {
+        match self {
+            SwitchHasher::Fx(h) => h.write_i64(i),
+            SwitchHasher::Sip(h) => h.write_i64(i),
+        }
+    }
+    #[inline]
+    fn write_isize(&mut self, i: isize) {
+        match self {
+            SwitchHasher::Fx(h) => h.write_isize(i),
+            SwitchHasher::Sip(h) => h.write_isize(i),
+        }
+    }
+    #[inline]
     fn finish(&self) -> u64 {
         match self {
             SwitchHasher::Fx(h) => h.finish(),
@@ -169,5 +224,20 @@ mod tests {
             assert_eq!(m.get(&(i / 7, i)), Some(&(u64::from(i) * 3)));
         }
         assert!(!m.contains_key(&(0, 10_001)));
+    }
+
+    #[test]
+    fn fx_signed_writes_and_high_bit_sharding_spread_aligned_keys() {
+        let mut counts = [0usize; 64];
+        for i in 0..6400usize {
+            let mut h = FxHasher::default();
+            h.write_isize(0);
+            h.write_usize(0x1_0000_0000 + i * 0x100);
+            counts[((h.finish() >> 24) as usize) & 63] += 1;
+        }
+        assert!(
+            counts.iter().all(|&c| (80..=120).contains(&c)),
+            "uneven shard distribution: {counts:?}"
+        );
     }
 }

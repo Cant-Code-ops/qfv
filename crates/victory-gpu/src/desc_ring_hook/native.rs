@@ -451,6 +451,9 @@ impl Title {
             for at in (entry..new).step_by(4) {
                 let slot = slot_of(get(at));
                 let view: usize = get(context + VIEWS + slot * 8);
+                if view == 0 {
+                    continue;
+                }
                 if get::<u16>(context + SIZES + slot * 2) != 0 {
                     // The new bytes.
                     soon(view);
@@ -461,7 +464,9 @@ impl Title {
             }
             for at in (new..end).step_by(4) {
                 let view: usize = get(context + RESOURCES + slot_of(get(at)) * 8);
-                soon(view.wrapping_add(DESCRIPTOR));
+                if view != 0 {
+                    soon(view.wrapping_add(DESCRIPTOR));
+                }
             }
         }
     }
