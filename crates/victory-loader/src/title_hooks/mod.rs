@@ -30,6 +30,7 @@ mod async_compute_mask;
 mod block_arena;
 mod ctx_clear;
 pub mod fixes;
+pub mod graphics_preset;
 mod insertq;
 mod phase_order;
 mod population;
@@ -88,6 +89,7 @@ pub const HOOKS: &[&Hook] = &[
     &insertq::HOOK,
     &phase_order::HOOK,
     &async_compute_mask::HOOK,
+    &graphics_preset::HOOK,
     &settings_tier::HOOK,
     &visual_tier::HOOK,
     &population::HOOK,
@@ -449,8 +451,8 @@ mod tests {
     #[test]
     fn every_hook_has_its_own_name_and_switch() {
         for (i, a) in HOOKS.iter().enumerate() {
-            let kinds =
-                ["HOOK_", "PATCH_", "FIX_", "LOG_", "TITLE_"].map(|k| format!("VICTORY_{k}"));
+            let kinds = ["HOOK_", "PATCH_", "FIX_", "LOG_", "TITLE_", "GRAPHICS_"]
+                .map(|k| format!("VICTORY_{k}"));
             assert!(kinds.iter().any(|k| a.switch.starts_with(k)));
             assert!(!a.what.is_empty());
             for b in &HOOKS[i + 1..] {

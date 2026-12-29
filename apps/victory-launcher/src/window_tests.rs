@@ -188,9 +188,14 @@ fn dlss_shows_its_rows_and_the_download() {
 #[test]
 fn a_graphics_preset_applies_and_custom_lights() {
     let mut rt = tall_window("graphics");
+    rt.click("preset-ps5-pro");
+    rest(&mut rt);
+    assert_eq!(rt.state.s.graphics_preset(), GraphicsPreset::Ps5Pro);
+    assert!(rt.state.s.graphics.ps5_pro_tiers);
     rt.click("preset-ultra");
     rest(&mut rt);
     assert_eq!(rt.state.s.graphics_preset(), GraphicsPreset::Ultra);
+    assert!(!rt.state.s.graphics.ps5_pro_tiers);
     rt.click("preset-lowest");
     rest(&mut rt);
     assert_eq!(rt.state.s.graphics_preset(), GraphicsPreset::Lowest);

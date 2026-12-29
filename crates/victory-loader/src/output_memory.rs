@@ -55,6 +55,8 @@ pub struct Need {
     pub series_s: bool,
     /// Copies of each target the title keeps: 2, or 3 with triple buffering.
     pub copies: u32,
+    /// Enlarged pools for the hardened PS5 Pro graphics preset.
+    pub heavy_graphics: bool,
 }
 
 /// The bytes a target of `w`x`h` takes in the arena.
@@ -177,6 +179,12 @@ const SCENE_PAGES: u32 = 0xffff;
 /// 2.25 times as large.
 const HEAP_4K: u64 = 3200 * MIB;
 
+/// The render target heap floor for the hardened PS5 Pro graphics preset.
+const HEAVY_HEAP: u64 = 3840 * MIB;
+/// The alias/transient pool page floor for the hardened PS5 Pro graphics
+/// preset (896 MiB in 64 KiB pages).
+const HEAVY_PAGES: u32 = 0x3800;
+
 /// The render target heap for `scene`: from the stock size at 2560x1440 to
 /// [`HEAP_4K`] at 3840x2160, by the tiles a target of that size takes.
 fn scene_heap(scene: (u32, u32)) -> u64 {
@@ -220,6 +228,11 @@ fn pools(n: &Need) -> (Option<u64>, Option<u32>) {
     };
     let (heap, pages) = if crate::ultrawide::larger_scene(n.scene) {
         (heap.max(scene_heap(n.scene)), pages.max(SCENE_PAGES))
+    } else {
+        (heap, pages)
+    };
+    let (heap, pages) = if n.heavy_graphics {
+        (heap.max(HEAVY_HEAP), pages.max(HEAVY_PAGES))
     } else {
         (heap, pages)
     };
@@ -488,6 +501,7 @@ pub(crate) mod tests {
             scene: STOCK_SCENE,
             series_s,
             copies,
+            heavy_graphics: false,
         }
     }
 
@@ -632,6 +646,29 @@ pub(crate) mod tests {
         }
         // Wider than 2560 but no larger: the title's own heap is enough.
         assert_eq!(pools(&at((3440, 1000))), (None, Some(SCENE_PAGES)));
+    }
+
+    #[test]
+    fn heavy_graphics_floors_pools_independent_of_scene_size() {
+        let n = Need {
+            heavy_graphics: true,
+            ..need(FOUR_K, false, 3)
+        };
+        assert_eq!(pools(&n), (Some(HEAVY_HEAP), Some(HEAVY_PAGES)));
+        assert_eq!(HEAVY_HEAP, 3840 * MIB);
+        assert_eq!(HEAVY_PAGES, 0x3800);
+        assert!(HEAVY_HEAP < HEAP_MAX);
+        assert!(HEAVY_PAGES > TABLE_PAGES);
+        let edits = pool_edits(&n, Some(0xb10_0000)).unwrap();
+        assert_eq!(edits.len(), 6);
+        assert_eq!(edits[0].2, HEAVY_HEAP.to_le_bytes());
+        // A larger scene keeps the higher of the two floors.
+        let n_4k_scene = Need {
+            scene: FOUR_K,
+            heavy_graphics: true,
+            ..need(FOUR_K, false, 3)
+        };
+        assert_eq!(pools(&n_4k_scene), (Some(HEAVY_HEAP), Some(SCENE_PAGES)));
     }
 
     /// One byte off anywhere: nothing is grown.

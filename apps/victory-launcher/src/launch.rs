@@ -162,6 +162,10 @@ pub fn environment(s: &Settings, cores: usize) -> Vec<(String, String)> {
     if s.stream_boost {
         set(&mut env, "VICTORY_HOOK_STREAM_LATE", "1");
     }
+    // Hardened PS5 Pro engine quality tiers: opt-in preset only.
+    if s.graphics.ps5_pro_tiers {
+        set(&mut env, "VICTORY_GRAPHICS_PRESET", "ps5-pro");
+    }
     // Said either way: `victory run` writes the dump where it is unset.
     let dump = if s.fault_dump {
         fault_dump(s).to_string_lossy().into_owned()
@@ -1096,6 +1100,7 @@ mod tests {
             GraphicsPreset::SeriesS,
             GraphicsPreset::Medium,
             GraphicsPreset::SeriesX,
+            GraphicsPreset::Ps5Pro,
             GraphicsPreset::Ultra,
         ] {
             let mut s = Settings::default();
@@ -1166,6 +1171,26 @@ mod tests {
             assert_eq!(
                 get(&env, "VICTORY_AMBIENT"),
                 Some(if rt { "0" } else { "0.6" }),
+                "{p:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ps5_pro_preset_sets_graphics_preset_env() {
+        let mut s = Settings::default();
+        GraphicsPreset::Ps5Pro.apply(&mut s);
+        let env = environment(&s, 12);
+        assert_eq!(get(&env, "VICTORY_GRAPHICS_PRESET"), Some("ps5-pro"));
+        for p in GraphicsPreset::ALL {
+            if p == GraphicsPreset::Ps5Pro {
+                continue;
+            }
+            let mut other = Settings::default();
+            p.apply(&mut other);
+            assert_eq!(
+                get(&environment(&other, 12), "VICTORY_GRAPHICS_PRESET"),
+                None,
                 "{p:?}"
             );
         }
