@@ -116,7 +116,8 @@ pub fn max_age() -> Duration {
 }
 
 /// Held memory over this goes back oldest first
-/// (`VICTORY_VK_W24A_HOLD_CAP_MB`, default 1024; 192 on tight-VRAM cards).
+/// (`VICTORY_VK_W24A_HOLD_CAP_MB`, default 1024; 320 on 16 GB mid-VRAM cards,
+/// 96 on tight-VRAM cards).
 pub fn cap_bytes() -> u64 {
     static ENV: OnceLock<Option<u64>> = OnceLock::new();
     let env = *ENV.get_or_init(|| {
@@ -124,7 +125,7 @@ pub fn cap_bytes() -> u64 {
             .ok()
             .and_then(|v| v.trim().parse().ok())
     });
-    let default_mb = if crate::mem::tight_vram() { 96 } else { 1024 };
+    let default_mb = crate::mem::by_vram(96, 320, 1024);
     env.unwrap_or(default_mb) << 20
 }
 
@@ -154,8 +155,8 @@ pub fn w35_on() -> bool {
 }
 
 /// W35: the least time memory is held past its quarantine before the budget
-/// may take it (`VICTORY_VK_W35_MIN_HOLD_MS`, default 30000; 12000 on
-/// tight-VRAM cards, still 17 s after views went vs ~10 s max seen).
+/// may take it (`VICTORY_VK_W35_MIN_HOLD_MS`, default 30000; 10000 on 16 GB
+/// mid-VRAM cards, 6000 on tight-VRAM cards).
 pub fn min_hold() -> Duration {
     static ENV: OnceLock<Option<u64>> = OnceLock::new();
     let env = *ENV.get_or_init(|| {
@@ -163,11 +164,7 @@ pub fn min_hold() -> Duration {
             .ok()
             .and_then(|v| v.trim().parse().ok())
     });
-    let default_ms = if crate::mem::tight_vram() {
-        6_000
-    } else {
-        30_000
-    };
+    let default_ms = crate::mem::by_vram(6_000, 10_000, 30_000);
     Duration::from_millis(env.unwrap_or(default_ms))
 }
 

@@ -369,7 +369,7 @@ pub fn slabs_mark(dev: &Device, victims: &[u64], pressure: crate::mem::VramPress
             s.draining.saturating_sub(1)
         };
     }
-    if pressure >= crate::mem::VramPressure::Over {
+    if pressure >= crate::mem::VramPressure::High {
         AccelSlabPool::free_empty(dev, slabs, 0);
     }
 }

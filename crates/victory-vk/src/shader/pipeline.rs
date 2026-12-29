@@ -2234,11 +2234,7 @@ impl CompilePool {
             EVICT_FRAMES_ENV
                 .get_or_init(|| std::env::var("VICTORY_VK_PIPE_EVICT_FRAMES").ok())
                 .as_deref(),
-            if crate::mem::tight_vram() {
-                2_400
-            } else {
-                EVICT_FRAMES_DEFAULT
-            },
+            crate::mem::by_vram(2_400, 6_000, EVICT_FRAMES_DEFAULT),
         );
         static EVICT_UNUSED_ENV: OnceLock<Option<String>> = OnceLock::new();
         let evict_unused_frames = evict_unused_frames_with_default(
@@ -2246,11 +2242,7 @@ impl CompilePool {
                 .get_or_init(|| std::env::var("VICTORY_VK_PIPE_EVICT_UNUSED_FRAMES").ok())
                 .as_deref(),
             evict_frames,
-            if crate::mem::tight_vram() {
-                600
-            } else {
-                EVICT_UNUSED_FRAMES_DEFAULT
-            },
+            crate::mem::by_vram(600, 1_200, EVICT_UNUSED_FRAMES_DEFAULT),
         );
         // `VICTORY_VK_SPIRV_DROP`: the words of stages no pipeline was made
         // from for a while are let go (`keep`; one pass, no reads).

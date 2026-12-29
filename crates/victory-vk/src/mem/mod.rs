@@ -503,8 +503,13 @@ pub fn vram_pressure() -> VramPressure {
 }
 
 /// The WDDM budget [`budget`] last read (0: none yet), for
-/// [`device_fill_fast`].
+/// [`device_fill_fast`] and [`wddm::Watch`].
 static OS_BUDGET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Returns the cached WDDM per-process budget last read by [`budget`] (0 if none).
+pub(crate) fn os_budget_cached() -> u64 {
+    OS_BUDGET.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// The card's fill (usage / budget) from `VK_EXT_memory_budget` alone, with
 /// the WDDM budget [`budget`] last read (T1.8: that one builds a DXGI

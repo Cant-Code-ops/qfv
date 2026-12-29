@@ -771,7 +771,7 @@ fn reclaim_cold(
         std::env::var("VICTORY_VK_RECLAIM_PRESSURE_DRAIN").map_or(true, |v| {
             v.trim() != "0" && !v.trim().eq_ignore_ascii_case("off")
         })
-    }) && super::tight_vram()
+    }) && (super::tight_vram() || super::mid_vram())
         && super::vram_pressure() >= super::VramPressure::High;
     let eff_trigger = if pressure_drain {
         trigger.max(512 << 20)

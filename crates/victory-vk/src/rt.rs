@@ -382,11 +382,17 @@ pub struct ScratchStock {
 impl ScratchStock {
     /// A stock keeping at most `scratch_cap` bytes of builder scratch and
     /// `instances_cap` bytes of host-visible staging (and as much again of
-    /// each of Wave 16A's card-memory input pools).
+    /// each of Wave 16A's card-memory input pools, capped at 16 MiB each on
+    /// `mid_vram()` cards).
     pub fn new(dev: &Device, scratch_cap: u64, instances_cap: u64) -> ScratchStock {
+        let card_in_cap = if crate::mem::mid_vram() {
+            instances_cap.min(16 << 20)
+        } else {
+            instances_cap
+        };
         ScratchStock {
             inner: Mutex::new([Kept::new(), Kept::new(), Kept::new(), Kept::new()]),
-            cap: [scratch_cap, instances_cap, instances_cap, instances_cap],
+            cap: [scratch_cap, instances_cap, card_in_cap, card_in_cap],
             align: scratch_align(dev),
         }
     }

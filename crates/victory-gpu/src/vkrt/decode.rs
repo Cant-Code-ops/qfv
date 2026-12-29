@@ -38,15 +38,16 @@ pub(super) fn cache_on() -> bool {
     crate::toggled!("VICTORY_VK_RT_DECODE_CACHE", on)
 }
 
-/// `VICTORY_VK_RT_DECODE_MB` (default 64): bytes of decoded blocks kept
-/// (host-visible memory, the builder's input).
+/// `VICTORY_VK_RT_DECODE_MB` (default 64; 32 on 16 GB mid-VRAM cards): bytes
+/// of decoded blocks kept (host-visible memory, the builder's input).
 fn cache_cap() -> u64 {
     static MB: OnceLock<u64> = OnceLock::new();
     *MB.get_or_init(|| {
+        let default_mb = if victory_vk::mem::mid_vram() { 32 } else { 64 };
         std::env::var("VICTORY_VK_RT_DECODE_MB")
             .ok()
             .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(64)
+            .unwrap_or(default_mb)
     }) << 20
 }
 
