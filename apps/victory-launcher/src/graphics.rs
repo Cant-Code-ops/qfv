@@ -160,6 +160,9 @@ pub struct Graphics {
     pub anisotropic_filtering: AnisotropicFiltering,
     pub motion_blur: bool,
     pub map_msaa: bool,
+    /// Enable the hardened PS5 Pro engine quality tiers (`VICTORY_GRAPHICS_PRESET=ps5-pro`).
+    #[serde(default)]
+    pub ps5_pro_tiers: bool,
 }
 
 impl Default for Graphics {
@@ -193,6 +196,7 @@ impl Graphics {
             && self.anisotropic_filtering == other.anisotropic_filtering
             && self.motion_blur == other.motion_blur
             && self.map_msaa == other.map_msaa
+            && self.ps5_pro_tiers == other.ps5_pro_tiers
     }
 }
 
@@ -214,6 +218,7 @@ pub enum GraphicsPreset {
     Medium,
     #[default]
     SeriesX,
+    Ps5Pro,
     Ultra,
     /// The values match no preset.
     Custom,
@@ -221,11 +226,12 @@ pub enum GraphicsPreset {
 
 impl GraphicsPreset {
     /// The presets one click applies, lowest to highest.
-    pub const ALL: [GraphicsPreset; 5] = [
+    pub const ALL: [GraphicsPreset; 6] = [
         GraphicsPreset::Lowest,
         GraphicsPreset::SeriesS,
         GraphicsPreset::Medium,
         GraphicsPreset::SeriesX,
+        GraphicsPreset::Ps5Pro,
         GraphicsPreset::Ultra,
     ];
 
@@ -235,6 +241,7 @@ impl GraphicsPreset {
             GraphicsPreset::SeriesS => "Series S",
             GraphicsPreset::Medium => "Medium",
             GraphicsPreset::SeriesX => "Series X",
+            GraphicsPreset::Ps5Pro => "PS5 Pro",
             GraphicsPreset::Ultra => "Ultra",
             GraphicsPreset::Custom => "Custom",
         }
@@ -252,6 +259,9 @@ impl GraphicsPreset {
             }
             GraphicsPreset::SeriesX => {
                 "Xbox Series X profile: 4K output (1440p internal) with full ray tracing."
+            }
+            GraphicsPreset::Ps5Pro => {
+                "Hardened PS5 Pro tiers: 4K output (1440p internal) with BVH Ultra, High engine quality, Medium streaming, and enlarged render pools."
             }
             GraphicsPreset::Ultra => {
                 "4K output (1440p internal) with all detail settings at maximum."
@@ -295,6 +305,7 @@ impl GraphicsPreset {
                     anisotropic_filtering: AnisotropicFiltering::Off,
                     motion_blur: false,
                     map_msaa: false,
+                    ps5_pro_tiers: false,
                 },
             },
             GraphicsPreset::SeriesS => Values {
@@ -323,6 +334,7 @@ impl GraphicsPreset {
                     anisotropic_filtering: AnisotropicFiltering::X4,
                     motion_blur: true,
                     map_msaa: false,
+                    ps5_pro_tiers: false,
                 },
             },
             GraphicsPreset::Medium => Values {
@@ -351,6 +363,7 @@ impl GraphicsPreset {
                     anisotropic_filtering: AnisotropicFiltering::X8,
                     motion_blur: true,
                     map_msaa: false,
+                    ps5_pro_tiers: false,
                 },
             },
             GraphicsPreset::SeriesX | GraphicsPreset::Custom => Values {
@@ -379,6 +392,36 @@ impl GraphicsPreset {
                     anisotropic_filtering: AnisotropicFiltering::X16,
                     motion_blur: true,
                     map_msaa: false,
+                    ps5_pro_tiers: false,
+                },
+            },
+            GraphicsPreset::Ps5Pro => Values {
+                console: Console::SeriesX,
+                resolution: Resolution::R2160,
+                render_scale_pct: 67,
+                ray_tracing: true,
+                upscaler: Upscaler::Title,
+                graphics: Graphics {
+                    rt_dynamic_shadows: true,
+                    rt_lod_light_shadows: true,
+                    shadow_alpha_tinted_shadows: true,
+                    shadow_long_shadows: true,
+                    shadow_particle_shadows: true,
+                    ssro_sample_count: 2,
+                    grass_lod: 1.0,
+                    lod_scale: 1.0,
+                    tree_tessellation_enabled: false,
+                    damage_models_enabled: true,
+                    vehicle_hd_count: 2,
+                    water_reflection_ssr: true,
+                    water_reflection_res: wr,
+                    volumetrics_raymarch_resolution_unclamped: false,
+                    decoration_resolution_shift: 0,
+                    manual_mip_bias: 0.0,
+                    anisotropic_filtering: AnisotropicFiltering::X16,
+                    motion_blur: true,
+                    map_msaa: true,
+                    ps5_pro_tiers: true,
                 },
             },
             GraphicsPreset::Ultra => Values {
@@ -408,6 +451,7 @@ impl GraphicsPreset {
                     anisotropic_filtering: AnisotropicFiltering::X16,
                     motion_blur: false,
                     map_msaa: true,
+                    ps5_pro_tiers: false,
                 },
             },
         }
@@ -579,7 +623,7 @@ mod tests {
         assert_eq!(g.water_reflection_res.size(), (512, 256));
         assert_eq!(g.decoration_resolution_shift, 1);
         assert_eq!(g.manual_mip_bias, -1.5);
-        assert!(g.motion_blur && !g.map_msaa);
+        assert!(g.motion_blur && !g.map_msaa && !g.ps5_pro_tiers);
     }
 
     #[test]
@@ -614,7 +658,38 @@ mod tests {
         assert_eq!(g.water_reflection_res.size(), (512, 256));
         assert_eq!(g.decoration_resolution_shift, 0);
         assert_eq!(g.manual_mip_bias, 0.0);
-        assert!(g.motion_blur && !g.map_msaa);
+        assert!(g.motion_blur && !g.map_msaa && !g.ps5_pro_tiers);
+    }
+
+    #[test]
+    fn ps5_pro_values() {
+        let s = applied(GraphicsPreset::Ps5Pro);
+        assert_eq!(s.display_size(), (3840, 2160));
+        assert_eq!(s.internal_size(), (2560, 1440));
+        assert_eq!(s.render_scale_pct, 67);
+        assert_eq!(s.console, Console::SeriesX);
+        assert!(s.ray_tracing);
+        assert_eq!(s.upscaler, Upscaler::Title);
+        let g = s.graphics;
+        assert!(g.ps5_pro_tiers);
+        assert!(g.rt_dynamic_shadows && g.rt_lod_light_shadows);
+        assert!(g.shadow_alpha_tinted_shadows && g.shadow_long_shadows);
+        assert!(g.shadow_particle_shadows);
+        assert_eq!(g.ssro_sample_count, 2);
+        assert_eq!((g.grass_lod, g.lod_scale), (1.0, 1.0));
+        assert!(!g.tree_tessellation_enabled && g.damage_models_enabled);
+        assert_eq!(g.vehicle_hd_count, 2);
+        assert!(g.water_reflection_ssr);
+        assert_eq!(g.water_reflection_res.size(), (512, 256));
+        assert!(!g.volumetrics_raymarch_resolution_unclamped);
+        assert_eq!(g.decoration_resolution_shift, 0);
+        assert_eq!(g.manual_mip_bias, 0.0);
+        assert_eq!(g.anisotropic_filtering, AnisotropicFiltering::X16);
+        assert!(g.motion_blur && g.map_msaa);
+        // Switching to another preset clears ps5_pro_tiers.
+        let mut back = s;
+        GraphicsPreset::SeriesX.apply(&mut back);
+        assert!(!back.graphics.ps5_pro_tiers);
     }
 
     #[test]

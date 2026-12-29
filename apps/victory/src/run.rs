@@ -189,6 +189,7 @@ pub fn run(
             .is_some_and(victory_loader::ultrawide::large_pools_fit);
         // The memory for this output and for the copies the title keeps of
         // it (three with VICTORY_TITLE_BUFFERS, below).
+        let heavy_graphics = victory_loader::title_hooks::graphics_preset::wants_heavy_pools();
         if let Some(out) = victory_loader::resolution::output() {
             use victory_loader::output_memory as memory;
             let need = memory::Need {
@@ -197,10 +198,18 @@ pub fn run(
                 scene: scene(out, series_s, large, scaling, mode),
                 series_s,
                 copies: victory_gpu::limiter::copies(),
+                heavy_graphics,
             };
             // SAFETY: as above.
             unsafe {
-                large &= memory::grow_pools(image.base(), size, &need);
+                let grown = memory::grow_pools(image.base(), size, &need);
+                if heavy_graphics && !grown {
+                    eprintln!(
+                        "graphics preset: render pools could not be grown; disarming ps5-pro tier upgrade hook"
+                    );
+                    victory_loader::title_hooks::graphics_preset::refuse_heavy_pools();
+                }
+                large &= grown;
                 match memory::size_arena(image.base(), size, &need) {
                     Ok(()) => arena_sized = true,
                     Err(why) => {
@@ -208,6 +217,11 @@ pub fn run(
                     }
                 }
             }
+        } else if heavy_graphics {
+            eprintln!(
+                "graphics preset: output size unknown so render pools were not grown; disarming ps5-pro tier upgrade hook"
+            );
+            victory_loader::title_hooks::graphics_preset::refuse_heavy_pools();
         }
         let scaling = scaling
             .zip(victory_loader::resolution::output())
@@ -803,6 +817,7 @@ fn full_size_scene_fits(image: &victory_loader::LoadedImage, out: (u32, u32)) ->
         scene: out,
         series_s: false,
         copies: 2,
+        heavy_graphics: false,
     };
     ultrawide::full_size_fits(out)
         || ultrawide::large_pools_fit(out)

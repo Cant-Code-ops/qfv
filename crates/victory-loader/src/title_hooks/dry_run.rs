@@ -32,6 +32,7 @@ pub(super) fn value_for(hook: &Hook) -> &'static str {
     match hook.name {
         "insertq" => "force",
         "async-compute-mask" => "0xD64F",
+        "graphics-preset" => "ps5-pro",
         "settings-tier" => "gi:low,ai:medium",
         "visual-tier" => "probes:0.5,lights:0.7,lod-lights:0.7,series-s",
         "population" => "cars:0.75,parked:0.75,people:0.75",
