@@ -102,6 +102,7 @@ pub const HOOKS: &[&Hook] = &[
     &fixes::reflect_free::HOOK,
     &fixes::range_lock::HOOK,
     &fixes::element_pool::HOOK,
+    &fixes::highlight_masks::HOOK,
     &fixes::weather::HOOK,
     &fixes::rain::HOOK,
     &fixes::rain_range::HOOK,

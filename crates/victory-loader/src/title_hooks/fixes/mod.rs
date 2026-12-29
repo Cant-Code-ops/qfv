@@ -5,6 +5,9 @@
 //! change is the smallest that ends the fault, mostly along a way that the title
 //! already has. None changes the picture or the game.
 //!
+//! [`highlight_masks`] is a fault of a pairing that no console has (a Series
+//! S with the title's own upscaler); it changes the picture too.
+//!
 //! The last four are faults of its weather, on a console too. They do change
 //! the picture: that is what they are for. A benchmark compares pictures and
 //! frame times with those of other builds, so [`NOT_IN_A_BENCH`] names those
@@ -19,6 +22,7 @@
 //! | `VICTORY_FIX_REFLECT_DOUBLE_FREE` | [`reflect_free`]: reflection buffers are freed twice |
 //! | `VICTORY_FIX_RANGE_LOCK` | [`range_lock`]: two threads resize the same range |
 //! | `VICTORY_FIX_ELEMENT_POOL` | [`element_pool`]: a full pool traps |
+//! | `VICTORY_FIX_HIGHLIGHT_MASKS` | [`highlight_masks`]: a Series S's highlight masks are never filled under the own upscaler |
 //! | `VICTORY_FIX_WEATHER` | [`weather`]: a forced weather does not let go |
 //! | `VICTORY_FIX_RAIN` | [`rain`]: rain types of the seasons without rain |
 //! | `VICTORY_FIX_SEASON_SYNC` | [`season`]: a season that stays behind the story |
@@ -30,6 +34,7 @@
 pub mod comp_null;
 pub mod element_pool;
 pub mod frame_pool;
+pub mod highlight_masks;
 pub mod mixer_lock;
 pub mod rain;
 pub mod rain_range;
@@ -54,6 +59,7 @@ const ON: &[&str] = &[
     "reflect-double-free",
     "range-lock",
     "element-pool",
+    "highlight-masks",
     "weather",
     "rain",
     "rain-range",
@@ -93,7 +99,7 @@ mod tests {
             .is_some()
         };
         let fixes = HOOKS.iter().filter(|h| h.class == Class::Fix);
-        assert_eq!(fixes.clone().count(), 10);
+        assert_eq!(fixes.clone().count(), 11);
         // The speed hooks have a switch of their own: out of the way.
         let speed_off = ("VICTORY_TITLE_HOOKS", "0");
         for h in HOOKS {

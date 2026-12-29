@@ -27,6 +27,9 @@ All notable changes to QFV are documented in this file.
 ### Photo Studio
 - **The photo studio saves its pictures:** the title's screenshot call (`XAppCaptureTakeScreenshot`) used to answer "not supported", and the studio said the photo could not be saved. The frame is now written as a full-size PNG to `Pictures\QFV` (`VICTORY_PHOTO_DIR` names another folder; `VICTORY_PHOTO_SAVE=0` restores the old answer). An HDR10 frame is tone-mapped to SDR. After Clancy and Tequila.
 
+### Highlights on Series S
+- **Focus view, throw arc, vehicle scan and shop weapon highlights on the Series S profile with the built-in upscaler:** the title fills the output-size highlight masks only in FidelityFX's render, which a Series S console always uses; with the title's own upscaler they were never written and the composite showed other targets' contents. The own upscaler's render now ends with that step, and leaves the masks' history to it so that the highlights' edges stay smooth (`VICTORY_FIX_HIGHLIGHT_MASKS`, on; `=0` off). DLSS, FidelityFX and Series X are unchanged.
+
 ## v0.4.2 — 2026-12-28
 
 Faster and smoother dense-city driving, lower memory footprint, complete ultrawide and native 4K support, PlayStation button prompts, phone camera photo copy-back, weather/rain/season fixes, and startup/driver crash fixes.

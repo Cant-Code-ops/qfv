@@ -291,6 +291,31 @@ on `tests/title_fixes.rs`, which makes each of them in the title's own code.
 | `VICTORY_FIX_RANGE_LOCK` | Two job threads can resize the same range at once, which breaks the allocator's list (a hang or a crash) | One lock around the whole step |
 | `VICTORY_FIX_ELEMENT_POOL` | A full pool of elements traps | It answers "none", as for an unknown element |
 
+### Fixes: the highlight masks on a Series S
+
+`VICTORY_FIX_HIGHLIGHT_MASKS` is **on by default** and switched like the fixes
+above. It changes the picture: that is what it is for.
+
+The title draws what it highlights (the focus view's objects, a throw's arc, a
+scanned vehicle, a shop's weapon) into two masks at the scene's size, and its
+composite reads two masks at the output's size. FidelityFX's render fills the
+larger pair from the smaller as its last step, and a Series S console always
+upscales with FidelityFX. Here a Series S profile upscales with the title's own
+upscaler unless DLSS is on, and that render has no such step: the composite read
+masks that nothing had written, which showed other render targets' contents
+over the picture. The own upscaler's render now ends with that step when the
+console is a Series S. Series X, FidelityFX and DLSS are as they were.
+
+The step upscales the masks against their history and then keeps its result as
+the next frame's history. The own upscaler's render keeps that history as well,
+part way through, which here came before the step: the step then worked against
+a stale history and the highlights' edges came out in steps. On a Series S the
+render's own keeping is left out, so the step's is the only one.
+
+Seen on the Series S profile at 1920x1080 with the scene at 1280x720: the focus
+view's highlights are drawn as they are with DLSS on, and the frame rate at the
+30 fps cap did not change.
+
 ### Fixes: the weather
 
 The title has these faults on the consoles too. They are **on by default** and
