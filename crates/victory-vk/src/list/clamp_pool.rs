@@ -157,7 +157,7 @@ impl ClampPool {
         // all wide, and the title has some tens in flight).
         let (default_ring, default_table, wide_bytes) = crate::mem::by_vram(
             (4, 1, 8 * WIDE_CHUNK),
-            (16, 8, 32 * WIDE_CHUNK),
+            (4, 1, 8 * WIDE_CHUNK),
             (32, 8, 32 * WIDE_CHUNK),
         );
         let (ring_bytes, table_bytes) = sizes_with_defaults(

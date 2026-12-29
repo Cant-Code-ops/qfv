@@ -87,7 +87,7 @@ pub fn detile_vram() -> bool {
 }
 
 /// Bytes the `Card` direction may hold (`VICTORY_VK_DETILE_VRAM_MB`, 128;
-/// 64 on 16 GB cards, 32 on tight-VRAM ones <= 13 GiB).
+/// 32 on 16 GB mid-VRAM and tight-VRAM cards <= 13 GiB).
 pub(crate) fn card_cap() -> u64 {
     static ENV: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
     let env = *ENV.get_or_init(|| {
@@ -95,11 +95,11 @@ pub(crate) fn card_cap() -> u64 {
             .ok()
             .and_then(|v| v.parse::<u64>().ok())
     });
-    let default_mb = super::by_vram(32, 64, 128);
+    let default_mb = super::by_vram(32, 32, 128);
     env.unwrap_or(default_mb) << 20
 }
 
-/// Bytes of one `Card` slab (`VICTORY_VK_DETILE_SLAB_MB`, 16; 8 on tight-VRAM
+/// Bytes of one `Card` slab (`VICTORY_VK_DETILE_SLAB_MB`, 16; 8 on mid/tight-VRAM
 /// cards; at most the cap). A piece bigger than this goes to an up piece
 /// ([`CARD_BIG`]).
 pub(crate) fn card_slab() -> u64 {
@@ -109,7 +109,7 @@ pub(crate) fn card_slab() -> u64 {
             .ok()
             .and_then(|v| v.parse::<u64>().ok())
     });
-    let default_mb = if super::tight_vram() { 8 } else { 16 };
+    let default_mb = super::by_vram(8, 8, 16);
     let mb = env.unwrap_or(default_mb).max(1);
     (mb << 20).min(card_cap().max(1 << 20))
 }
@@ -175,8 +175,13 @@ fn trim_on() -> bool {
     *ON.get_or_init(|| std::env::var("VICTORY_VK_STAGING_TRIM").map_or(true, |v| v.trim() != "0"))
 }
 
-/// How long a trailing slab must have held no piece before the trim.
+/// How long a trailing slab must have held no piece before the trim under
+/// host memory pressure.
 const TRIM_IDLE: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long a trailing slab must have held no piece before trimming
+/// unconditionally (even without host memory pressure), since `Maker`
+/// allocates a spare slab off-thread ahead of surges.
+const TRIM_IDLE_ALWAYS: std::time::Duration = std::time::Duration::from_secs(20);
 /// The slabs a direction keeps.
 const TRIM_FLOOR: usize = 2;
 /// How often `recycle` looks (it runs every watcher turn).
@@ -885,8 +890,12 @@ impl StagingRing {
             });
             Self::publish(in_use);
             let now = std::time::Instant::now();
+            let idle_for = if host_pressure() {
+                TRIM_IDLE
+            } else {
+                TRIM_IDLE_ALWAYS
+            };
             if trim_on()
-                && host_pressure()
                 && trim_looked.is_none_or(|t| now.saturating_duration_since(t) >= TRIM_LOOK)
             {
                 *trim_looked = Some(now);
@@ -896,7 +905,7 @@ impl StagingRing {
                     // (Not the spare: it would be made again.)
                     let least = if d == 0 { self.spare_least() } else { 0 };
                     out.extend(
-                        trim_idle(&mut slabs[d], TRIM_FLOOR, TRIM_IDLE, now, least)
+                        trim_idle(&mut slabs[d], TRIM_FLOOR, idle_for, now, least)
                             .into_iter()
                             .map(|b| (d, b)),
                     );

@@ -119,14 +119,25 @@ pub struct Figures {
     pub capacity: u64,
     /// The other processes' bytes on the card.
     pub others: u64,
+    /// Our process's bytes on the card according to WDDM (`r.local`).
+    pub local: u64,
+    /// Driver-owned VRAM estimate (`r.local - device`, clamped >= 0).
+    pub own: u64,
+    /// WDDM per-process budget last read by `mem::budget` (0 if unknown).
+    pub os_budget: u64,
 }
 
 impl Figures {
     /// Less than [`SHORT_ROOM`] would be left with all of our memory on the
-    /// card. With more room than that, giving up more gains nothing: VidMm
-    /// has what it needs to bring the demoted memory back.
+    /// card, OR active demotions are happening while WDDM's local usage is
+    /// within [`SHORT_ROOM`] of the per-process OS budget. With more room
+    /// than that (and not bumping against `os_budget`), giving up more gains
+    /// nothing: VidMm has what it needs to bring the demoted memory back.
     fn short(&self) -> bool {
         self.room < self.demoted + SHORT_ROOM
+            || (self.os_budget > 0
+                && self.demoted >= DEMOTED_MIN
+                && self.local.saturating_add(SHORT_ROOM) > self.os_budget)
     }
 }
 
@@ -168,6 +179,19 @@ impl Books {
     /// WDDM's books at its first use, Vulkan's at once), and taken for one it
     /// told 462 MB of the 672 demoted, so 160 MB stayed behind.
     pub fn judge(&mut self, r: &WddmResidency, before: (u64, u64), after: (u64, u64)) -> Figures {
+        self.judge_with_budget(r, before, after, 0)
+    }
+
+    /// Like [`Books::judge`], also factoring in WDDM's per-process `os_budget`
+    /// (0 if unavailable) so `capacity` never exceeds `os_budget - driver_own`
+    /// and [`Figures::short`] fires during active demotions against the OS budget.
+    pub fn judge_with_budget(
+        &mut self,
+        r: &WddmResidency,
+        before: (u64, u64),
+        after: (u64, u64),
+        os_budget: u64,
+    ) -> Figures {
         let (device, host) = after;
         let own = r.local as i64 - device as i64;
         let room = r
@@ -192,17 +216,27 @@ impl Books {
             }
         }
         self.last = Some(device);
+        let own_bytes = self.own.unwrap_or(own).max(0) as u64;
+        let raw_capacity = device.saturating_sub(demoted) + room;
+        let capacity = if os_budget > 0 {
+            raw_capacity.min(os_budget.saturating_sub(own_bytes).max(1))
+        } else {
+            raw_capacity
+        };
         Figures {
             demoted,
             room,
-            capacity: device.saturating_sub(demoted) + room,
+            capacity,
             others: r.segment_resident.saturating_sub(r.local),
+            local: r.local,
+            own: own_bytes,
+            os_budget,
         }
     }
 }
 
 /// The last reading: when (pace ms + 1; 0: none), and its [`Figures`].
-static LAST: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+static LAST: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
 /// A reading older than this is not believed.
 const STALE_MS: u64 = 2_000;
 
@@ -211,10 +245,15 @@ fn now_ms() -> u64 {
 }
 
 fn publish(f: &Figures) {
-    for (a, v) in LAST[1..]
-        .iter()
-        .zip([f.demoted, f.room, f.capacity, f.others])
-    {
+    for (a, v) in LAST[1..].iter().zip([
+        f.demoted,
+        f.room,
+        f.capacity,
+        f.others,
+        f.local,
+        f.own,
+        f.os_budget,
+    ]) {
         a.store(v, Relaxed);
     }
     LAST[0].store(now_ms(), Relaxed);
@@ -228,6 +267,9 @@ pub fn figures() -> Option<Figures> {
         room: LAST[2].load(Relaxed),
         capacity: LAST[3].load(Relaxed),
         others: LAST[4].load(Relaxed),
+        local: LAST[5].load(Relaxed),
+        own: LAST[6].load(Relaxed),
+        os_budget: LAST[7].load(Relaxed),
     })
 }
 
@@ -419,7 +461,9 @@ impl Worker {
         };
         let before = usage();
         let r = crate::platform::wddm_residency(self.luid)?;
-        let f = self.books.judge(&r, before, usage());
+        let f = self
+            .books
+            .judge_with_budget(&r, before, usage(), super::os_budget_cached());
         publish(&f);
         Some(f)
     }
@@ -744,5 +788,31 @@ mod tests {
         assert_eq!(hidden(), 0);
         assert!(spikes("").is_empty());
         assert!(spikes("5:x:1").is_empty());
+    }
+
+    #[test]
+    fn vk_cpu_spill_os_budget_caps_capacity_and_triggers_short() {
+        let mut b = Books::default();
+        let u = (14_000 * MB, 2_000 * MB);
+        // Quiet readings learn driver own = 14_330 - 14_000 = 330 MB.
+        let r_quiet = wddm(14_900, 14_330, 2_000);
+        for _ in 0..2 {
+            let f = b.judge_with_budget(&r_quiet, u, u, 14_500 * MB);
+            assert_eq!(f.demoted, 0);
+            assert_eq!(f.own, 330 * MB);
+            // raw_capacity = 14_000 + 991 = 14_991 MB; capped by 14_500 - 330 = 14_170 MB.
+            assert_eq!(f.capacity, (14_500 - 330) * MB);
+            assert!(!f.short());
+        }
+        // Active demotion (200 MB moved off the card) while segment room is still
+        // >= demoted + SHORT_ROOM, and r.local + SHORT_ROOM > os_budget -> short()
+        // must fire immediately!
+        let r_spill = wddm(14_900, 14_130, 2_200);
+        let f = b.judge_with_budget(&r_spill, u, u, 14_300 * MB);
+        assert_eq!(f.demoted, 200 * MB);
+        assert!(f.room >= f.demoted + SHORT_ROOM);
+        assert!(f.local + SHORT_ROOM > f.os_budget);
+        assert!(f.short());
+        assert_eq!(f.capacity, (14_300 - 330) * MB);
     }
 }

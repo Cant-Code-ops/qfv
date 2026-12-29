@@ -482,20 +482,24 @@ fn small_block_bytes(block_bytes: u64) -> u64 {
 }
 
 /// Main 12-04 (Wave 7): images at least this large (`VICTORY_VK_DEDICATED_MIN_MB`,
-/// default 1 MiB since the 12-18 VRAM reclaim, 4 before; 0 disables) get their
-/// own `vkAllocateMemory` block instead of sub-allocating inside 32 MiB arena
-/// blocks. When residency shrinks or retires a large texture, 100% of its VRAM
-/// returns to WDDM with zero fragmentation slack and zero block-drain moves.
-/// The 12-18 playtest held 1-4 MiB textures in shared blocks whose holes
-/// never went back; [`AllocCaps`] keeps the allocation count safe.
+/// default 1 MiB since the 12-18 VRAM reclaim, 512 KiB on tight/mid-VRAM cards;
+/// 0 disables) get their own `vkAllocateMemory` block instead of sub-allocating
+/// inside 32 MiB/4 MiB arena blocks. When residency shrinks or retires a large
+/// texture, 100% of its VRAM returns to WDDM with zero fragmentation slack and
+/// zero block-drain moves. [`AllocCaps`] keeps the allocation count safe.
 fn dedicated_min() -> u64 {
     static MIN: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *MIN.get_or_init(|| {
-        let mb: u64 = std::env::var("VICTORY_VK_DEDICATED_MIN_MB")
+        if let Some(mb) = std::env::var("VICTORY_VK_DEDICATED_MIN_MB")
             .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(1);
-        mb.saturating_mul(1 << 20)
+            .and_then(|v| v.trim().parse::<u64>().ok())
+        {
+            mb.saturating_mul(1 << 20)
+        } else if crate::mem::tight_vram() || crate::mem::mid_vram() {
+            512 << 10
+        } else {
+            1 << 20
+        }
     })
 }
 

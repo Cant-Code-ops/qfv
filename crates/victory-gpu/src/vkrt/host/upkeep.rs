@@ -55,12 +55,16 @@ const STORM: Share = Share {
 };
 
 /// The most frames a storm holds upkeep off. Copies give memory back: a card
-/// that is short of it waits less, one that already pages least.
-fn most_wait(pressure: VramPressure) -> u64 {
-    match pressure {
-        VramPressure::Over => 8,
-        VramPressure::High => 30,
-        VramPressure::Normal => 90,
+/// that is short of it waits less, one that already pages least. When slab
+/// holes are also large (`>= 128 MiB`) under `High`/`Over`, wait even less so
+/// compaction and defrag keep up during dense transitions.
+fn most_wait(pressure: VramPressure, holes_big: bool) -> u64 {
+    match (pressure, holes_big) {
+        (VramPressure::Over, true) => 4,
+        (VramPressure::Over, false) => 8,
+        (VramPressure::High, true) => 8,
+        (VramPressure::High, false) => 30,
+        (VramPressure::Normal, _) => 90,
     }
 }
 
@@ -134,12 +138,24 @@ impl Upkeep {
     /// Whether `kind`, which has `waiting` copies to make, may make some in
     /// `frame`, and how many. The caller says so with [`Upkeep::done`] if it
     /// made any.
+    #[cfg(test)]
     pub(super) fn turn(
         &mut self,
         frame: u64,
         kind: Kind,
         waiting: usize,
         pressure: VramPressure,
+    ) -> Option<Share> {
+        self.turn_with_holes(frame, kind, waiting, pressure, false)
+    }
+
+    pub(super) fn turn_with_holes(
+        &mut self,
+        frame: u64,
+        kind: Kind,
+        waiting: usize,
+        pressure: VramPressure,
+        holes_big: bool,
     ) -> Option<Share> {
         self.at(frame);
         if self.last == Some(self.frame) {
@@ -153,7 +169,7 @@ impl Upkeep {
         }
         // Held off since the storm began, or since its last share.
         let from = self.did[kind as usize].map_or(since, |d| d.max(since));
-        if self.frame - from >= most_wait(pressure) {
+        if self.frame - from >= most_wait(pressure, holes_big) {
             return Some(STORM);
         }
         PUT_OFF[kind as usize].fetch_add(1, Relaxed);
@@ -245,5 +261,26 @@ mod tests {
         assert_eq!(u.turn(5000, Defrag, 1, Over), None);
         u.built(5001, 100, 0);
         assert_eq!(u.turn(5001, Defrag, 1, Over), None);
+    }
+
+    #[test]
+    fn vk_rt_upkeep_waits_less_when_slab_holes_are_big() {
+        for (pressure, wait) in [(Normal, 90), (High, 8), (Over, 4)] {
+            let mut u = Upkeep::default();
+            let mut at = Vec::new();
+            for f in 1000..1120 {
+                u.built(f, 40, 0);
+                if let Some(s) = u.turn_with_holes(f, Compact, 100, pressure, true) {
+                    assert_eq!(s, STORM);
+                    u.done(Compact);
+                    at.push(f);
+                }
+            }
+            let want: Vec<u64> = (1..)
+                .map(|i| 1000 + i * wait)
+                .take_while(|&f| f < 1120)
+                .collect();
+            assert_eq!(at, want, "{pressure:?}");
+        }
     }
 }

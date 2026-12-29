@@ -43,6 +43,8 @@ impl VkRtManager {
         });
         let default_mb = if victory_vk::mem::tight_vram() {
             128
+        } else if victory_vk::mem::mid_vram() {
+            144
         } else {
             192
         };
@@ -71,12 +73,10 @@ impl VkRtManager {
     /// the pressure cap), starting with the oldest entries until storage
     /// is back under the cap.
     pub(super) fn maybe_evict_idle(&self) {
-        const SWEEP_INTERVAL: u64 = 120;
-        let blas_idle_frames: u64 = if victory_vk::mem::tight_vram() {
-            240
-        } else {
-            600
-        };
+        let pressed = victory_vk::mem::vram_pressure() >= victory_vk::mem::VramPressure::High;
+        let fast = victory_vk::mem::tight_vram() || (victory_vk::mem::mid_vram() && pressed);
+        let sweep_interval: u64 = if fast { 60 } else { 120 };
+        let blas_idle_frames: u64 = if fast { 240 } else { 600 };
         let cap_mb = Self::lru_cap_now_mb();
         if cap_mb == 0 {
             return;
@@ -88,7 +88,7 @@ impl VkRtManager {
             return;
         }
         let last_sweep = self.last_sweep_frame.load(Ordering::Relaxed);
-        if now.saturating_sub(last_sweep) < SWEEP_INTERVAL {
+        if now.saturating_sub(last_sweep) < sweep_interval {
             return;
         }
         if self

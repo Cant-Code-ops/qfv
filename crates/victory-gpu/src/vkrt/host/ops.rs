@@ -148,9 +148,15 @@ impl VkRtManager {
         use upkeep::Kind;
         let now = crate::frame::current();
         let pressure = victory_vk::mem::vram_pressure();
+        let holes_big = pressure >= victory_vk::mem::VramPressure::High
+            && victory_vk::rt::slab_fills(&self.b.dev)
+                .iter()
+                .map(|s| s.cap.saturating_sub(s.used))
+                .sum::<u64>()
+                >= (128 << 20);
         let turn = |kind, waiting| {
             let mut u = self.upkeep.lock().unwrap_or_else(|e| e.into_inner());
-            u.turn(now, kind, waiting, pressure)
+            u.turn_with_holes(now, kind, waiting, pressure, holes_big)
         };
         let done = |kind| {
             let mut u = self.upkeep.lock().unwrap_or_else(|e| e.into_inner());

@@ -108,8 +108,11 @@ pub(super) fn next_kept_cap_gentle(
     } else {
         KEPT_TRIM_GENTLE_FLOOR
     });
-    let base = cur_cap.min(max_cap).min(kept_bytes);
-    base.saturating_sub(KEPT_TRIM_GENTLE_STEP).max(floor)
+    let cur = cur_cap.min(max_cap);
+    let base = cur.min(kept_bytes);
+    base.saturating_sub(KEPT_TRIM_GENTLE_STEP)
+        .max(floor)
+        .min(cur)
 }
 
 /// Wave 27B (`VICTORY_VK_W27B_DS_OPT`, default on; `=0`: c516f87a4's trim):
@@ -216,9 +219,11 @@ pub(super) fn next_kept_cap(
 ) -> u64 {
     let floor = max_cap.min(KEPT_TRIM_FLOOR_BYTES);
     if pressure_bytes > 0 {
-        let base = cur_cap.min(max_cap).min(kept_bytes);
+        let cur = cur_cap.min(max_cap);
+        let base = cur.min(kept_bytes);
         base.saturating_sub(pressure_bytes.max(KEPT_TRIM_STEP_DOWN))
             .max(floor)
+            .min(cur)
     } else {
         cur_cap
             .min(max_cap)
@@ -369,4 +374,35 @@ pub(crate) fn note_vram_pressure_at(
         KEPT_DYNAMIC_CAP.store(next, Relaxed);
         m.store.trim(next);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kept_cap_never_climbs_under_pressure_when_fill_dips() {
+        let max_cap = 1536 << 20;
+        let cur = PEAK_FLOOR; // 64 MiB
+        let kept_bytes = 512 << 20;
+        let pressure_bytes = 128 << 20;
+        // fill_pm dips from 980 -> 979: peak trim returns None, fallback must stay <= 64 MiB.
+        assert_eq!(
+            next_kept_cap_peak(cur, max_cap, kept_bytes, pressure_bytes, 979, true),
+            None
+        );
+        assert!(next_kept_cap_gentle(cur, max_cap, kept_bytes, pressure_bytes, 1) <= cur);
+        assert!(
+            next_kept_cap_gentle(
+                cur,
+                max_cap,
+                kept_bytes,
+                pressure_bytes,
+                KEPT_TRIM_PERSIST_TICKS
+            ) <= cur
+        );
+        assert!(next_kept_cap_w27b(cur, max_cap, kept_bytes, pressure_bytes, 1, false).0 <= cur);
+        assert!(next_kept_cap_w27b(cur, max_cap, kept_bytes, pressure_bytes, 1, true).0 <= cur);
+        assert!(next_kept_cap(cur, max_cap, kept_bytes, pressure_bytes) <= cur);
+    }
 }

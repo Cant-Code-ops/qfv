@@ -227,14 +227,14 @@ fn pool_prefill_on() -> bool {
     crate::toggled!("VICTORY_VK_MIPS_POOL_PREFILL", on)
 }
 
-/// The most the pool keeps (`VICTORY_VK_MIPS_POOL_MB`, default 1024).
+/// The most the pool keeps (`VICTORY_VK_MIPS_POOL_MB`, default 512).
 fn pool_cap() -> u64 {
     static CAP: OnceLock<u64> = OnceLock::new();
     *CAP.get_or_init(|| {
         std::env::var("VICTORY_VK_MIPS_POOL_MB")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
-            .unwrap_or(1024)
+            .unwrap_or(512)
             << 20
     })
 }
@@ -353,6 +353,29 @@ pub(super) fn pressed_next(pressed: bool, avail_mb: u64, (low, high): (u64, u64)
     }
 }
 
+/// System commit thresholds (MiB): Windows masks low `ullAvailPhys` via
+/// memory compression/paging, so also trigger host pressure when committed
+/// memory reaches `COMMIT_HIGH_MB` (26 GiB) and release below `COMMIT_LOW_MB`
+/// (24 GiB).
+pub(super) const COMMIT_HIGH_MB: u64 = 26 * 1024;
+pub(super) const COMMIT_LOW_MB: u64 = 24 * 1024;
+
+/// Pressure with hysteresis: on under `low` MiB free OR system commit >=
+/// `COMMIT_HIGH_MB`, off again only over `high` MiB free AND system commit <
+/// `COMMIT_LOW_MB`.
+pub(super) fn pressed_next_with_commit(
+    pressed: bool,
+    avail_mb: u64,
+    sys_commit_mb: u64,
+    (low, high): (u64, u64),
+) -> bool {
+    if pressed {
+        avail_mb < high || sys_commit_mb >= COMMIT_LOW_MB
+    } else {
+        avail_mb < low || sys_commit_mb >= COMMIT_HIGH_MB
+    }
+}
+
 /// The worker's look at the PC's free memory, at most every
 /// [`PRESSURE_LOOK_MS`].
 fn look_pressure() {
@@ -364,20 +387,20 @@ fn look_pressure() {
         return;
     }
     POOL_PRESSURE_LAST_MS.store(now_ms, Relaxed);
-    let Some(avail_mb) = avail_phys_mb() else {
+    let Some((avail_mb, sys_commit_mb)) = host_mem_mb() else {
         return;
     };
     POOL_PRESSURE_AVAIL_MB.store(avail_mb, Relaxed);
     let was = POOL_PRESSED.load(Relaxed);
-    let pressed = pressed_next(was, avail_mb, pressure_marks());
+    let pressed = pressed_next_with_commit(was, avail_mb, sys_commit_mb, pressure_marks());
     POOL_PRESSED.store(pressed, Relaxed);
     // The staging ring's idle-slab trim reads the same look
     // (`VICTORY_VK_STAGING_TRIM`).
     victory_vk::mem::staging::set_host_pressure(pressed);
 }
 
-/// The PC's free physical memory (MiB).
-fn avail_phys_mb() -> Option<u64> {
+/// The PC's free physical memory and system committed memory (MiB).
+fn host_mem_mb() -> Option<(u64, u64)> {
     #[cfg(windows)]
     {
         use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
@@ -386,7 +409,12 @@ fn avail_phys_mb() -> Option<u64> {
         m.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
         // SAFETY: a sized structure.
         let ok = unsafe { GlobalMemoryStatusEx(&mut m) } != 0;
-        ok.then_some(m.ullAvailPhys >> 20)
+        if !ok {
+            return None;
+        }
+        let avail = m.ullAvailPhys >> 20;
+        let commit = m.ullTotalPageFile.saturating_sub(m.ullAvailPageFile) >> 20;
+        Some((avail, commit))
     }
     #[cfg(not(windows))]
     {
@@ -542,4 +570,29 @@ pub(super) fn pool_times() -> String {
         w[PW_PREFILL],
         w[PW_PREFILL_NS] as f64 / 1e6,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pool_pressure_triggers_on_high_commit_with_hysteresis() {
+        let marks = (EARLY_LOW_MB, EARLY_HIGH_MB);
+        // Plenty of free RAM (5 GB), low commit (20 GB) -> not pressed.
+        assert!(!pressed_next_with_commit(false, 5120, 20 * 1024, marks));
+        // Plenty of free RAM (5 GB, masked by Windows compression), high commit (26 GB) -> pressed.
+        assert!(pressed_next_with_commit(false, 5120, COMMIT_HIGH_MB, marks));
+        // Stays pressed while commit is in hysteresis band (24–26 GB).
+        assert!(pressed_next_with_commit(true, 5120, 25 * 1024, marks));
+        // Clears once both free RAM >= high and commit < low.
+        assert!(!pressed_next_with_commit(
+            true,
+            5120,
+            COMMIT_LOW_MB - 1,
+            marks
+        ));
+        // Still pressed if free RAM is below high even when commit is low.
+        assert!(pressed_next_with_commit(true, 3500, 20 * 1024, marks));
+    }
 }

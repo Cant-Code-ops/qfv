@@ -26,6 +26,8 @@ pub(super) fn stock_cap() -> u64 {
     });
     let default_mb = if victory_vk::mem::tight_vram() {
         24
+    } else if victory_vk::mem::mid_vram() {
+        48
     } else {
         96
     };
