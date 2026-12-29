@@ -73,7 +73,7 @@ fn output(s: &App, l: &Look, layer: &mut Vec<El>, width: f32) -> El {
     rows.push(setting(
         "console-row",
         "Console model",
-        "",
+        "Series S lowers detail and saves ~1 GB VRAM / ~1.3 ms GPU; ~0 FPS gain when CPU-bound in cities.",
         enum_segments(
             "console",
             "Console model",
@@ -105,7 +105,12 @@ fn output(s: &App, l: &Look, layer: &mut Vec<El>, width: f32) -> El {
         true,
         |s, r| s.s.resolution = r,
     ));
-    rows.push(setting("resolution-row", "Output resolution", "", res));
+    rows.push(setting(
+        "resolution-row",
+        "Output resolution",
+        "Primary GPU load driver. Internal resolution above 1440p needs >16 GB VRAM.",
+        res,
+    ));
     rows.push(setting(
         "fps-row",
         "Title frame rate",
@@ -189,7 +194,7 @@ fn rendering(s: &App, l: &Look, layer: &mut Vec<El>, width: f32) -> El {
     rows.push(toggle_row(
         "ray-tracing",
         "Ray tracing",
-        "When off, the game uses flat ambient lighting.",
+        "Keep on: turning off replaces GI and reflections with flat ambient lighting for ~1.5-3 ms GPU (~0 FPS in CPU-bound cities).",
         st.ray_tracing,
         |s| s.s.ray_tracing = !s.s.ray_tracing,
     ));
@@ -240,7 +245,7 @@ fn rendering(s: &App, l: &Look, layer: &mut Vec<El>, width: f32) -> El {
     rows.push(setting(
         "upscaler-row",
         "Upscaler",
-        "DLSS requires an NVIDIA RTX card. AMD FidelityFX currently outputs a black screen.",
+        "Built-in TAAU 67% is ~3-4.6 ms GPU faster and ~400 MB lighter than DLSS Quality at 1440p internal; DLSS is sharper in motion and required for Frame Gen (RTX only; AMD FidelityFX outputs black).",
         select(
             l,
             layer,
@@ -264,11 +269,7 @@ fn rendering(s: &App, l: &Look, layer: &mut Vec<El>, width: f32) -> El {
         rows.push(setting(
             "dlss-mode-row",
             "DLSS quality mode",
-            if st.dlss_mode == DlssMode::Dlaa {
-                app::DLAA_NOTE
-            } else {
-                ""
-            },
+            st.dlss_mode.note(),
             enum_select(
                 l,
                 layer,

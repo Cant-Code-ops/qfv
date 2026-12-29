@@ -5,8 +5,8 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::config::{GAME_EXE, Settings, ShaderMode};
-use crate::graphics::DEFAULT_RENDER_SCALE_PCT;
+use crate::config::{Console, GAME_EXE, Settings, ShaderMode};
+use crate::graphics::{DEFAULT_POPULATION_PCT, DEFAULT_RENDER_SCALE_PCT, POPULATION_PCT};
 
 /// The validated Vulkan profile (runs 2077/2082/2087/2089, after wave 20): every switch the launcher
 /// sets that the user does not choose in the window. One table, so a switch
@@ -79,6 +79,15 @@ pub fn parse_overrides(text: &str) -> (Vec<(String, String)>, Vec<String>) {
         }
     }
     (out, errors)
+}
+
+/// Formats a `25..=100` percentage as a compact factor (`70` -> `"0.7"`, `75` -> `"0.75"`).
+fn format_pct_factor(pct: u32) -> String {
+    if pct.is_multiple_of(10) {
+        format!("0.{}", pct / 10)
+    } else {
+        format!("0.{pct:02}")
+    }
 }
 
 /// Sets `key` in `env`, replacing an earlier value in place.
@@ -162,9 +171,40 @@ pub fn environment(s: &Settings, cores: usize) -> Vec<(String, String)> {
     if s.stream_boost {
         set(&mut env, "VICTORY_HOOK_STREAM_LATE", "1");
     }
+    // World & CPU relief hooks: unset at defaults.
+    let pop = s
+        .population_pct
+        .clamp(*POPULATION_PCT.start(), *POPULATION_PCT.end());
+    if pop < DEFAULT_POPULATION_PCT {
+        let factor = format_pct_factor(pop);
+        set(
+            &mut env,
+            "VICTORY_PATCH_POPULATION",
+            format!("cars:{factor},parked:{factor},people:{factor}"),
+        );
+    }
+    if s.series_s_lod && s.console == Console::SeriesX {
+        set(&mut env, "VICTORY_PATCH_SERIES_S_LOD", "1");
+    }
     // Hardened PS5 Pro engine quality tiers: opt-in preset only.
     if s.graphics.ps5_pro_tiers {
         set(&mut env, "VICTORY_GRAPHICS_PRESET", "ps5-pro");
+    }
+    let tier_parts: Vec<&'static str> = [
+        s.ai_tier.tier_part(),
+        s.graphics.gi_tier.tier_part(),
+        s.graphics.rt_tier.tier_part(),
+        s.graphics.shadow_tier.tier_part(),
+        s.graphics.fog_tier.tier_part(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if !tier_parts.is_empty() {
+        set(&mut env, "VICTORY_HOOK_SETTINGS_TIER", tier_parts.join(","));
+    }
+    if let Some(v) = s.graphics.visual_tier_scale.env() {
+        set(&mut env, "VICTORY_HOOK_VISUAL_TIER", v);
     }
     // Said either way: `victory run` writes the dump where it is unset.
     let dump = if s.fault_dump {
@@ -1448,6 +1488,63 @@ mod tests {
         assert_eq!(
             line,
             r"$env:VICTORY_X = '1'; & 'C:\it''s\victory.exe' 'run' 'D:\a b\game.exe'"
+        );
+    }
+
+    #[test]
+    fn cpu_relief_and_engine_tier_switches_are_emitted_only_when_set() {
+        use crate::graphics::{AiTier, FogTier, GiTier, RtTier, ShadowTier, VisualTierScale};
+
+        let def = Settings::default();
+        let env0 = environment(&def, 8);
+        for k in [
+            "VICTORY_PATCH_POPULATION",
+            "VICTORY_PATCH_SERIES_S_LOD",
+            "VICTORY_HOOK_SETTINGS_TIER",
+            "VICTORY_HOOK_VISUAL_TIER",
+            "VICTORY_GRAPHICS_PRESET",
+        ] {
+            assert_eq!(get(&env0, k), None, "default should not set {k}");
+        }
+
+        // Recommended PS5 Pro + CPU relief combo.
+        let mut s = Settings::default();
+        crate::graphics::GraphicsPreset::Ps5Pro.apply(&mut s);
+        s.population_pct = 70;
+        s.series_s_lod = true;
+        s.ai_tier = AiTier::Low;
+        let env1 = environment(&s, 8);
+        assert_eq!(get(&env1, "VICTORY_GRAPHICS_PRESET"), Some("ps5-pro"));
+        assert_eq!(
+            get(&env1, "VICTORY_PATCH_POPULATION"),
+            Some("cars:0.7,parked:0.7,people:0.7")
+        );
+        assert_eq!(get(&env1, "VICTORY_PATCH_SERIES_S_LOD"), Some("1"));
+        assert_eq!(get(&env1, "VICTORY_HOOK_SETTINGS_TIER"), Some("ai:low"));
+
+        // Series S console skips Series S LOD hook (already active on Series S).
+        s.console = Console::SeriesS;
+        s.population_pct = 55;
+        s.graphics.gi_tier = GiTier::Low;
+        s.graphics.rt_tier = RtTier::Medium;
+        s.graphics.shadow_tier = ShadowTier::Low;
+        s.graphics.fog_tier = FogTier::Low;
+        s.graphics.visual_tier_scale = VisualTierScale::Scale75;
+        let env2 = environment(&s, 8);
+        assert_eq!(get(&env2, "VICTORY_PATCH_SERIES_S_LOD"), None);
+        assert_eq!(
+            get(&env2, "VICTORY_PATCH_POPULATION"),
+            Some("cars:0.55,parked:0.55,people:0.55")
+        );
+        assert_eq!(
+            get(&env2, "VICTORY_HOOK_SETTINGS_TIER"),
+            Some(
+                "ai:low,gi:low,rt:medium,sun:medium,lamps:low,soft:low,grass-shadows:low,fog-light:low,fog-march:low,ambient:low"
+            )
+        );
+        assert_eq!(
+            get(&env2, "VICTORY_HOOK_VISUAL_TIER"),
+            Some("probes:0.75,lights:0.75,lod-lights:0.75")
         );
     }
 }

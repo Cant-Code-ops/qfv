@@ -4,13 +4,17 @@
 use rune::{El, col, row, text};
 
 use crate::app::{App, shift_label};
-use crate::graphics::{self, AnisotropicFiltering, GraphicsPreset, WaterReflectionRes};
+use crate::config::Console;
+use crate::graphics::{
+    self, AiTier, AnisotropicFiltering, FogTier, GiTier, GraphicsPreset, RtTier, ShadowTier,
+    VisualTierScale, WaterReflectionRes,
+};
 use crate::theme::ty;
 
 use super::icons;
 use super::widgets::{
-    self, Btn, Look, Range, act, button, enum_select, path_line, pill, section, segmented, setting,
-    slider, toggle_row,
+    self, Btn, Look, Range, act, button, enum_segments, enum_select, path_line, pill, section,
+    segmented, setting, slider, toggle_row,
 };
 
 pub fn page(s: &App, l: &Look, layer: &mut Vec<El>, width: f32) -> El {
@@ -30,6 +34,7 @@ pub fn page(s: &App, l: &Look, layer: &mut Vec<El>, width: f32) -> El {
                         .flex_basis(0.0)
                         .shrink()
                         .gap(16.0)
+                        .child(world_cpu(s, l))
                         .child(lighting(s, l))
                         .child(effects(s, l, layer)),
                 )
@@ -40,12 +45,15 @@ pub fn page(s: &App, l: &Look, layer: &mut Vec<El>, width: f32) -> El {
                         .flex_basis(0.0)
                         .shrink()
                         .gap(16.0)
+                        .child(engine_quality(s, l))
                         .child(detail(s, l, layer))
                         .child(game_file(s, l)),
                 ),
         )
     } else {
-        page.child(lighting(s, l))
+        page.child(world_cpu(s, l))
+            .child(engine_quality(s, l))
+            .child(lighting(s, l))
             .child(detail(s, l, layer))
             .child(effects(s, l, layer))
             .child(game_file(s, l))
@@ -95,6 +103,154 @@ fn presets(s: &App, l: &Look) -> El {
     )
 }
 
+fn world_cpu(s: &App, l: &Look) -> El {
+    let st = &s.s;
+    let pop = st.population_pct();
+    let series_x = st.console == Console::SeriesX;
+    let rows = vec![
+        setting(
+            "population-row",
+            "Population density",
+            "Moving cars, parked cars, and pedestrians. High CPU impact (~14-17% city FPS at 50-70%), zero shader loss.",
+            slider(
+                "population",
+                "Population density",
+                Range {
+                    min: *graphics::POPULATION_PCT.start() as f64,
+                    max: *graphics::POPULATION_PCT.end() as f64,
+                    step: 5.0,
+                },
+                pop as f64,
+                format!("{pop}%"),
+                true,
+                |s| s.s.population_pct() as f64,
+                |s, v| s.s.population_pct = v.round() as u32,
+            ),
+        ),
+        setting(
+            "series-s-lod-row",
+            "Series S shadow & RT LODs",
+            if series_x {
+                "Shorter LOD distances for shadow and RT views while keeping Series X player-view detail. Med CPU gain (+2 FPS / -3.6 ms p99), negligible visual loss."
+            } else {
+                "Already active when using the Xbox Series S console model."
+            },
+            widgets::toggle(
+                "series-s-lod-switch",
+                "Series S shadow & RT LODs",
+                st.series_s_lod,
+                series_x,
+                |s| s.s.series_s_lod = !s.s.series_s_lod,
+            ),
+        ),
+        setting(
+            "ai-tier-row",
+            "AI update rate",
+            "Lowers NPC AI tick rate (25 -> 10 Hz at Low). Low-Med CPU gain (-3 ms p99), no visual change.",
+            enum_segments(
+                "ai-tier",
+                "AI update rate",
+                268.0,
+                &AiTier::ALL,
+                |t| t.label().to_owned(),
+                st.ai_tier,
+                true,
+                |s, t| s.s.ai_tier = t,
+            ),
+        ),
+    ];
+    section(l, "world-cpu", "World & CPU", None, rows)
+}
+
+fn engine_quality(s: &App, l: &Look) -> El {
+    let g = &s.s.graphics;
+    let rows = vec![
+        toggle_row(
+            "ps5-pro-tiers",
+            "PS5 Pro engine tiers",
+            "BVH Ultra and High GI/reflections/shadows (grows render pools). Low GPU cost (+0.3-1 ms), +0.4-0.8 GB VRAM, high visual upgrade.",
+            g.ps5_pro_tiers,
+            |s| s.s.graphics.ps5_pro_tiers = !s.s.graphics.ps5_pro_tiers,
+        ),
+        setting(
+            "gi-tier-row",
+            "Global illumination tier",
+            "Probes and GI passes. Low GPU (~1 ms), Med VRAM (-0.5 GB) when lowered; ~0 FPS city CPU gain.",
+            enum_segments(
+                "gi-tier",
+                "Global illumination tier",
+                210.0,
+                &GiTier::ALL,
+                |t| t.label().to_owned(),
+                g.gi_tier,
+                true,
+                |s, t| s.s.graphics.gi_tier = t,
+            ),
+        ),
+        setting(
+            "rt-tier-row",
+            "Ray tracing detail tier",
+            "RT BVH scene range. Med CPU (+2 FPS / -3 ms p99) and -0.3 GB VRAM at Low; shorter RT reflection range.",
+            enum_segments(
+                "rt-tier",
+                "Ray tracing detail tier",
+                252.0,
+                &RtTier::ALL,
+                |t| t.label().to_owned(),
+                g.rt_tier,
+                true,
+                |s, t| s.s.graphics.rt_tier = t,
+            ),
+        ),
+        setting(
+            "shadow-tier-row",
+            "Shadow map quality",
+            "Sun, lamp, soft filter, and grass shadow tiers. Med CPU (-300 draws) at Low; chunkier shadow edges.",
+            enum_segments(
+                "shadow-tier",
+                "Shadow map quality",
+                210.0,
+                &ShadowTier::ALL,
+                |t| t.label().to_owned(),
+                g.shadow_tier,
+                true,
+                |s, t| s.s.graphics.shadow_tier = t,
+            ),
+        ),
+        setting(
+            "fog-tier-row",
+            "Volumetrics & ambient tier",
+            "Volumetric lighting, ray-march, and ambient volume tiers. Low GPU, Low-Med VRAM when lowered.",
+            enum_segments(
+                "fog-tier",
+                "Volumetrics & ambient tier",
+                210.0,
+                &FogTier::ALL,
+                |t| t.label().to_owned(),
+                g.fog_tier,
+                true,
+                |s, t| s.s.graphics.fog_tier = t,
+            ),
+        ),
+        setting(
+            "visual-scale-row",
+            "Light & probe distances",
+            "Scales world light probe budget and far light distances. Low CPU/GPU relief in dense night scenes.",
+            enum_segments(
+                "visual-scale",
+                "Light & probe distances",
+                210.0,
+                &VisualTierScale::ALL,
+                |t| t.label().to_owned(),
+                g.visual_tier_scale,
+                true,
+                |s, t| s.s.graphics.visual_tier_scale = t,
+            ),
+        ),
+    ];
+    section(l, "engine-quality", "Engine quality", None, rows)
+}
+
 fn lighting(s: &App, l: &Look) -> El {
     let p = l.p;
     let g = &s.s.graphics;
@@ -131,35 +287,35 @@ fn lighting(s: &App, l: &Look) -> El {
     rows.push(toggle_row(
         "rt-dynamic",
         "Ray-traced dynamic shadows",
-        "",
+        "Low CPU/GPU impact (~0.4 ms). Keep on for dynamic object shadows.",
         g.rt_dynamic_shadows,
         |s| s.s.graphics.rt_dynamic_shadows = !s.s.graphics.rt_dynamic_shadows,
     ));
     rows.push(toggle_row(
         "rt-lod",
         "Ray-traced LOD light shadows",
-        "Shadows from distant lights",
+        "Shadows from distant lights. Negligible GPU cost on RTX 50-series.",
         g.rt_lod_light_shadows,
         |s| s.s.graphics.rt_lod_light_shadows = !s.s.graphics.rt_lod_light_shadows,
     ));
     rows.push(toggle_row(
         "alpha-tinted",
         "Alpha-tinted shadows",
-        "Colored shadows through translucent surfaces",
+        "Colored shadows through translucent surfaces. Negligible GPU cost.",
         g.shadow_alpha_tinted_shadows,
         |s| s.s.graphics.shadow_alpha_tinted_shadows = !s.s.graphics.shadow_alpha_tinted_shadows,
     ));
     rows.push(toggle_row(
         "long-shadows",
         "Long shadows",
-        "",
+        "Extended sun shadows at low angles. Negligible GPU cost.",
         g.shadow_long_shadows,
         |s| s.s.graphics.shadow_long_shadows = !s.s.graphics.shadow_long_shadows,
     ));
     rows.push(toggle_row(
         "particle-shadows",
         "Particle shadows",
-        "",
+        "Shadows cast by smoke and effects. Negligible GPU cost.",
         g.shadow_particle_shadows,
         |s| s.s.graphics.shadow_particle_shadows = !s.s.graphics.shadow_particle_shadows,
     ));
@@ -174,7 +330,7 @@ fn lighting(s: &App, l: &Look) -> El {
     rows.push(setting(
         "ssro-row",
         "Ambient occlusion samples",
-        "",
+        "Negligible GPU cost on RTX 50-series (~0.1 ms across 0/2/4 samples).",
         segmented(
             "ssro",
             "Ambient occlusion samples",
@@ -205,7 +361,7 @@ fn detail(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
     rows.push(setting(
         "grass-row",
         "Grass detail",
-        "",
+        "Low GPU impact; lowering trims distant grass and saves modest VRAM.",
         slider(
             "grass",
             "Grass detail",
@@ -220,7 +376,7 @@ fn detail(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
     rows.push(setting(
         "lod-row",
         "Level of detail scale",
-        "",
+        "Med CPU & VRAM impact: 0.7 gains ~2-3 FPS (-5 ms p99, -400 MB VRAM) in city; 1.3 adds ~450 draws.",
         slider(
             "lod",
             "Level of detail scale",
@@ -235,21 +391,21 @@ fn detail(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
     rows.push(toggle_row(
         "tree-tessellation",
         "Tree tessellation",
-        "",
+        "Adds geometric detail to trees. Negligible GPU cost on RTX 50-series.",
         g.tree_tessellation_enabled,
         |s| s.s.graphics.tree_tessellation_enabled = !s.s.graphics.tree_tessellation_enabled,
     ));
     rows.push(toggle_row(
         "damage-models",
         "Vehicle damage models",
-        "",
+        "Mesh deformation on crashes. Negligible FPS impact.",
         g.damage_models_enabled,
         |s| s.s.graphics.damage_models_enabled = !s.s.graphics.damage_models_enabled,
     ));
     rows.push(setting(
         "vehicle-hd-row",
         "HD vehicles",
-        "Max vehicles drawn at full detail",
+        "Max vehicles drawn at full detail. Low CPU/VRAM impact (2 stock, 4 Ultra).",
         slider(
             "vehicle-hd",
             "HD vehicles",
@@ -270,7 +426,7 @@ fn detail(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
     rows.push(setting(
         "decoration-row",
         "Decoration resolution",
-        "",
+        "Decal and prop texture resolution. Negligible GPU cost; lowering saves minor VRAM.",
         segmented(
             "decoration",
             "Decoration resolution",
@@ -290,7 +446,7 @@ fn detail(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
     rows.push(setting(
         "af-row",
         "Anisotropic filtering",
-        "",
+        "Essentially free (<0.3 ms) and sharply improves roads and angled surfaces. Keep at 16x.",
         enum_select(
             l,
             layer,
@@ -308,7 +464,7 @@ fn detail(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
     rows.push(setting(
         "mip-bias-row",
         "Texture mip bias",
-        "Negative sharpens, positive blurs",
+        "Negative sharpens, positive blurs. Zero FPS impact.",
         slider(
             "mip-bias",
             "Texture mip bias",
@@ -329,14 +485,14 @@ fn effects(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
         toggle_row(
             "water-ssr",
             "Screen-space water reflections",
-            "",
+            "Low GPU impact (~0.2 ms); turning off softens distant water reflections.",
             g.water_reflection_ssr,
             |s| s.s.graphics.water_reflection_ssr = !s.s.graphics.water_reflection_ssr,
         ),
         setting(
             "water-res-row",
             "Water reflection resolution",
-            "",
+            "Negligible GPU cost on RTX 50-series; 256 x 128 saves minor VRAM.",
             enum_select(
                 l,
                 layer,
@@ -354,20 +510,24 @@ fn effects(s: &App, l: &Look, layer: &mut Vec<El>) -> El {
         toggle_row(
             "volumetrics",
             "Unclamped volumetrics resolution",
-            "",
+            "Higher-res fog and clouds. Negligible GPU cost on RTX 50-series.",
             g.volumetrics_raymarch_resolution_unclamped,
             |s| {
                 s.s.graphics.volumetrics_raymarch_resolution_unclamped =
                     !s.s.graphics.volumetrics_raymarch_resolution_unclamped
             },
         ),
-        toggle_row("motion-blur", "Motion blur", "", g.motion_blur, |s| {
-            s.s.graphics.motion_blur = !s.s.graphics.motion_blur
-        }),
+        toggle_row(
+            "motion-blur",
+            "Motion blur",
+            "Per-object camera blur. Negligible FPS impact; preference only.",
+            g.motion_blur,
+            |s| s.s.graphics.motion_blur = !s.s.graphics.motion_blur,
+        ),
         toggle_row(
             "map-msaa",
             "Map anti-aliasing (MSAA)",
-            "",
+            "Smooths pause-map edges. Zero gameplay FPS impact.",
             g.map_msaa,
             |s| s.s.graphics.map_msaa = !s.s.graphics.map_msaa,
         ),

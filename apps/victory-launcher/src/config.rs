@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::dlss::{DlssFgPacing, DlssFrameGen, DlssMode, DlssPreset};
 use crate::graphics::{
-    DEFAULT_RENDER_SCALE_PCT, Graphics, GraphicsPreset, RENDER_SCALE_PCT, Upscaler,
+    AiTier, DEFAULT_POPULATION_PCT, DEFAULT_RENDER_SCALE_PCT, Graphics, GraphicsPreset,
+    POPULATION_PCT, RENDER_SCALE_PCT, Upscaler,
 };
 
 /// The settings file's name, beside the launcher.
@@ -206,6 +207,10 @@ impl FpsLimit {
 
 fn yes() -> bool {
     true
+}
+
+fn full_population() -> u32 {
+    DEFAULT_POPULATION_PCT
 }
 
 /// How finished frames reach the display (`VICTORY_VK_PRESENT_MODE`). The one
@@ -451,6 +456,17 @@ pub struct Settings {
     /// waiting behind its other work. Off by default: on six cores it costs
     /// frame rate.
     pub stream_boost: bool,
+    /// `VICTORY_PATCH_POPULATION`: ambient traffic, parked cars, and pedestrian
+    /// density in percent (25..=100; 100 leaves the switch unset).
+    #[serde(default = "full_population")]
+    pub population_pct: u32,
+    /// `VICTORY_PATCH_SERIES_S_LOD=1`: uses Series S LOD distances for shadow
+    /// and ray-tracing views on Series X while keeping full player-view detail.
+    #[serde(default)]
+    pub series_s_lod: bool,
+    /// `VICTORY_HOOK_SETTINGS_TIER=ai:...`: NPC AI simulation tick rate.
+    #[serde(default)]
+    pub ai_tier: AiTier,
     /// `VICTORY_VK_FAULT_DUMP`: the driver's report of a GPU crash, saved in
     /// the logs folder. On by default: it costs nothing until a crash.
     #[serde(default = "yes")]
@@ -510,6 +526,9 @@ impl Default for Settings {
             generic_hid_pads: true,
             prompt_glyphs: PromptGlyphs::Auto,
             stream_boost: false,
+            population_pct: DEFAULT_POPULATION_PCT,
+            series_s_lod: false,
+            ai_tier: AiTier::Default,
             fault_dump: true,
             lock_pages_session: String::new(),
             compile_threads: 0,
@@ -584,6 +603,12 @@ impl Settings {
         } else {
             self.stock_scale_pct_max()
         }
+    }
+
+    /// Ambient population density clamped to [`POPULATION_PCT`] (`25..=100`).
+    pub fn population_pct(&self) -> u32 {
+        self.population_pct
+            .clamp(*POPULATION_PCT.start(), *POPULATION_PCT.end())
     }
 
     /// The highest render scale the title's own memory takes at this output
@@ -810,6 +835,9 @@ mod tests {
             generic_hid_pads: false,
             prompt_glyphs: PromptGlyphs::PlayStation,
             stream_boost: true,
+            population_pct: 70,
+            series_s_lod: true,
+            ai_tier: AiTier::Low,
             fault_dump: false,
             lock_pages_session: "0:3e7a1".into(),
             compile_threads: 7,

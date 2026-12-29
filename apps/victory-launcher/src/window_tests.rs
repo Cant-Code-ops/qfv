@@ -34,7 +34,7 @@ fn window(name: &str) -> Runtime<App> {
 /// A window tall enough to show a whole page (a press needs its target in
 /// view).
 fn tall_window(name: &str) -> Runtime<App> {
-    window_of(scene(name), (SIZE.0, 2400.0))
+    window_of(scene(name), (SIZE.0, 3200.0))
 }
 
 /// Lets springs and transitions run out.
@@ -205,6 +205,47 @@ fn a_graphics_preset_applies_and_custom_lights() {
     rest(&mut rt);
     assert_eq!(rt.state.s.graphics.motion_blur, !before);
     assert_eq!(rt.state.s.graphics_preset(), GraphicsPreset::Custom);
+}
+
+#[test]
+fn world_cpu_and_engine_quality_controls_work() {
+    use crate::graphics::{AiTier, FogTier, GiTier, RtTier, ShadowTier, VisualTierScale};
+
+    let mut rt = tall_window("graphics");
+    rt.click("preset-ps5-pro");
+    rest(&mut rt);
+    assert_eq!(rt.state.s.graphics_preset(), GraphicsPreset::Ps5Pro);
+
+    // CPU relief controls do not break the graphics preset.
+    rt.click("series-s-lod-switch");
+    rt.click("ai-tier-2");
+    rest(&mut rt);
+    assert!(rt.state.s.series_s_lod);
+    assert_eq!(rt.state.s.ai_tier, AiTier::Low);
+    assert_eq!(rt.state.s.graphics_preset(), GraphicsPreset::Ps5Pro);
+
+    // Engine quality controls mutate Graphics and move the preset to Custom.
+    rt.click("gi-tier-1");
+    rt.click("rt-tier-2");
+    rt.click("shadow-tier-1");
+    rt.click("fog-tier-1");
+    rt.click("visual-scale-2");
+    rest(&mut rt);
+    assert_eq!(rt.state.s.graphics.gi_tier, GiTier::Low);
+    assert_eq!(rt.state.s.graphics.rt_tier, RtTier::Low);
+    assert_eq!(rt.state.s.graphics.shadow_tier, ShadowTier::Low);
+    assert_eq!(rt.state.s.graphics.fog_tier, FogTier::Low);
+    assert_eq!(
+        rt.state.s.graphics.visual_tier_scale,
+        VisualTierScale::Scale50
+    );
+    assert_eq!(rt.state.s.graphics_preset(), GraphicsPreset::Custom);
+
+    // Toggle PS5 Pro tiers directly.
+    assert!(rt.state.s.graphics.ps5_pro_tiers);
+    rt.click("ps5-pro-tiers-switch");
+    rest(&mut rt);
+    assert!(!rt.state.s.graphics.ps5_pro_tiers);
 }
 
 #[test]

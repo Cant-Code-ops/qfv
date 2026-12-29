@@ -146,6 +146,24 @@ impl DlssMode {
             DlssMode::UltraPerformance => "Ultra Performance (33%)",
         }
     }
+    /// Short CPU/GPU/VRAM impact note shown under the DLSS mode selector.
+    pub fn note(self) -> &'static str {
+        match self {
+            DlssMode::Dlaa => crate::app::DLAA_NOTE,
+            DlssMode::Quality => {
+                "67% internal scale. High GPU cost in vistas (~4 ms vs Perf), minor in CPU-bound city (~1 ms); ~0 extra VRAM."
+            }
+            DlssMode::Balanced => {
+                "58% internal scale. Balanced sharpness and GPU cost with ~0 extra VRAM."
+            }
+            DlssMode::Performance => {
+                "50% internal scale (1080p at 4K). Best GPU headroom on 16 GB cards and ideal base for 2x Frame Gen."
+            }
+            DlssMode::UltraPerformance => {
+                "33% internal scale. Maximum GPU relief for lower-end RTX cards; softer fine detail."
+            }
+        }
+    }
 }
 
 /// `VICTORY_DLSS_PRESET`.

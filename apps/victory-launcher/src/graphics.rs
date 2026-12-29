@@ -133,6 +133,174 @@ pub const GRASS_LOD: RangeInclusive<f64> = 0.5..=1.5;
 pub const LOD_SCALE: RangeInclusive<f64> = 0.5..=1.5;
 pub const MIP_BIAS: RangeInclusive<f64> = -2.0..=1.0;
 pub const VEHICLE_HD: RangeInclusive<u32> = 0..=4;
+/// `VICTORY_PATCH_POPULATION` scale range in percent (25%..=100%; 100% leaves the switch unset).
+pub const POPULATION_PCT: RangeInclusive<u32> = 25..=100;
+pub const DEFAULT_POPULATION_PCT: u32 = 100;
+
+/// AI update rate override (`VICTORY_HOOK_SETTINGS_TIER=ai:...`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AiTier {
+    #[default]
+    Default,
+    Medium,
+    Low,
+}
+
+impl AiTier {
+    pub const ALL: [AiTier; 3] = [AiTier::Default, AiTier::Medium, AiTier::Low];
+    pub fn label(self) -> &'static str {
+        match self {
+            AiTier::Default => "Default (25 Hz)",
+            AiTier::Medium => "Medium (20 Hz)",
+            AiTier::Low => "Low (10 Hz)",
+        }
+    }
+    pub fn tier_part(self) -> Option<&'static str> {
+        match self {
+            AiTier::Default => None,
+            AiTier::Medium => Some("ai:medium"),
+            AiTier::Low => Some("ai:low"),
+        }
+    }
+}
+
+/// Global illumination tier override (`VICTORY_HOOK_SETTINGS_TIER=gi:low`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GiTier {
+    #[default]
+    Default,
+    Low,
+}
+
+impl GiTier {
+    pub const ALL: [GiTier; 2] = [GiTier::Default, GiTier::Low];
+    pub fn label(self) -> &'static str {
+        match self {
+            GiTier::Default => "Preset default",
+            GiTier::Low => "Low",
+        }
+    }
+    pub fn tier_part(self) -> Option<&'static str> {
+        match self {
+            GiTier::Default => None,
+            GiTier::Low => Some("gi:low"),
+        }
+    }
+}
+
+/// Ray tracing scene detail override (`VICTORY_HOOK_SETTINGS_TIER=rt:...`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RtTier {
+    #[default]
+    Default,
+    Medium,
+    Low,
+}
+
+impl RtTier {
+    pub const ALL: [RtTier; 3] = [RtTier::Default, RtTier::Medium, RtTier::Low];
+    pub fn label(self) -> &'static str {
+        match self {
+            RtTier::Default => "Preset default",
+            RtTier::Medium => "Medium",
+            RtTier::Low => "Low",
+        }
+    }
+    pub fn tier_part(self) -> Option<&'static str> {
+        match self {
+            RtTier::Default => None,
+            RtTier::Medium => Some("rt:medium"),
+            RtTier::Low => Some("rt:low"),
+        }
+    }
+}
+
+/// Engine shadow map & filter tier override (`VICTORY_HOOK_SETTINGS_TIER`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ShadowTier {
+    #[default]
+    Default,
+    Low,
+}
+
+impl ShadowTier {
+    pub const ALL: [ShadowTier; 2] = [ShadowTier::Default, ShadowTier::Low];
+    pub fn label(self) -> &'static str {
+        match self {
+            ShadowTier::Default => "Preset default",
+            ShadowTier::Low => "Low",
+        }
+    }
+    pub fn tier_part(self) -> Option<&'static str> {
+        match self {
+            ShadowTier::Default => None,
+            ShadowTier::Low => Some("sun:medium,lamps:low,soft:low,grass-shadows:low"),
+        }
+    }
+}
+
+/// Volumetric lighting & ambient tier override (`VICTORY_HOOK_SETTINGS_TIER`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FogTier {
+    #[default]
+    Default,
+    Low,
+}
+
+impl FogTier {
+    pub const ALL: [FogTier; 2] = [FogTier::Default, FogTier::Low];
+    pub fn label(self) -> &'static str {
+        match self {
+            FogTier::Default => "Preset default",
+            FogTier::Low => "Low",
+        }
+    }
+    pub fn tier_part(self) -> Option<&'static str> {
+        match self {
+            FogTier::Default => None,
+            FogTier::Low => Some("fog-light:low,fog-march:low,ambient:low"),
+        }
+    }
+}
+
+/// Light probe & far light distance scale (`VICTORY_HOOK_VISUAL_TIER`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VisualTierScale {
+    #[default]
+    Default,
+    #[serde(rename = "75")]
+    Scale75,
+    #[serde(rename = "50")]
+    Scale50,
+}
+
+impl VisualTierScale {
+    pub const ALL: [VisualTierScale; 3] = [
+        VisualTierScale::Default,
+        VisualTierScale::Scale75,
+        VisualTierScale::Scale50,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            VisualTierScale::Default => "100%",
+            VisualTierScale::Scale75 => "75%",
+            VisualTierScale::Scale50 => "50%",
+        }
+    }
+    pub fn env(self) -> Option<&'static str> {
+        match self {
+            VisualTierScale::Default => None,
+            VisualTierScale::Scale75 => Some("probes:0.75,lights:0.75,lod-lights:0.75"),
+            VisualTierScale::Scale50 => Some("probes:0.5,lights:0.5,lod-lights:0.5"),
+        }
+    }
+}
 
 /// The switches the game keeps in `settings.xml` (`advancedGraphics`); the
 /// field names follow the tags.
@@ -163,6 +331,21 @@ pub struct Graphics {
     /// Enable the hardened PS5 Pro engine quality tiers (`VICTORY_GRAPHICS_PRESET=ps5-pro`).
     #[serde(default)]
     pub ps5_pro_tiers: bool,
+    /// Lower global illumination tier (`VICTORY_HOOK_SETTINGS_TIER=gi:low`).
+    #[serde(default)]
+    pub gi_tier: GiTier,
+    /// Lower ray tracing BVH/scene detail tier (`VICTORY_HOOK_SETTINGS_TIER=rt:...`).
+    #[serde(default)]
+    pub rt_tier: RtTier,
+    /// Lower sun/local/soft/grass shadow tiers (`VICTORY_HOOK_SETTINGS_TIER`).
+    #[serde(default)]
+    pub shadow_tier: ShadowTier,
+    /// Lower volumetric fog/ambient tiers (`VICTORY_HOOK_SETTINGS_TIER`).
+    #[serde(default)]
+    pub fog_tier: FogTier,
+    /// Scale light probe budget and far light distances (`VICTORY_HOOK_VISUAL_TIER`).
+    #[serde(default)]
+    pub visual_tier_scale: VisualTierScale,
 }
 
 impl Default for Graphics {
@@ -197,6 +380,11 @@ impl Graphics {
             && self.motion_blur == other.motion_blur
             && self.map_msaa == other.map_msaa
             && self.ps5_pro_tiers == other.ps5_pro_tiers
+            && self.gi_tier == other.gi_tier
+            && self.rt_tier == other.rt_tier
+            && self.shadow_tier == other.shadow_tier
+            && self.fog_tier == other.fog_tier
+            && self.visual_tier_scale == other.visual_tier_scale
     }
 }
 
@@ -250,21 +438,23 @@ impl GraphicsPreset {
     /// One line on what the preset is for.
     pub fn blurb(self) -> &'static str {
         match self {
-            GraphicsPreset::Lowest => "720p output with ray tracing off and minimum detail.",
+            GraphicsPreset::Lowest => {
+                "720p output with ray tracing off and minimum detail. Lowest GPU/VRAM load; flat ambient lighting."
+            }
             GraphicsPreset::SeriesS => {
-                "Xbox Series S profile: 1080p output (720p internal) with ray-traced shadows and reduced detail."
+                "Xbox Series S profile: 1080p output (720p internal). Saves ~1 GB VRAM and ~1.3 ms GPU; best for 8-12 GB cards."
             }
             GraphicsPreset::Medium => {
-                "1440p output (960p internal) with Series X lighting and reduced detail."
+                "1440p output (960p internal) with Series X lighting and trimmed detail. Balanced GPU headroom."
             }
             GraphicsPreset::SeriesX => {
-                "Xbox Series X profile: 4K output (1440p internal) with full ray tracing."
+                "Xbox Series X baseline: 4K output (1440p internal) with full ray tracing and balanced CPU/GPU load."
             }
             GraphicsPreset::Ps5Pro => {
-                "Hardened PS5 Pro tiers: 4K output (1440p internal) with BVH Ultra, High engine quality, Medium streaming, and enlarged render pools."
+                "Hardened PS5 Pro tiers: BVH Ultra, High GI/reflections/shadows, enlarged render pools. Low GPU cost (+0.3-1 ms), +0.4-0.8 GB VRAM, high visual upgrade."
             }
             GraphicsPreset::Ultra => {
-                "4K output (1440p internal) with all detail settings at maximum."
+                "4K output (1440p internal) with all settings.xml detail at maximum. Negligible GPU cost on RTX 50-series; lodScale 1.3 adds ~450 CPU draws in cities."
             }
             GraphicsPreset::Custom => "Modified from the presets above. Choose a preset to reset.",
         }
@@ -306,6 +496,11 @@ impl GraphicsPreset {
                     motion_blur: false,
                     map_msaa: false,
                     ps5_pro_tiers: false,
+                    gi_tier: GiTier::Default,
+                    rt_tier: RtTier::Default,
+                    shadow_tier: ShadowTier::Default,
+                    fog_tier: FogTier::Default,
+                    visual_tier_scale: VisualTierScale::Default,
                 },
             },
             GraphicsPreset::SeriesS => Values {
@@ -335,6 +530,11 @@ impl GraphicsPreset {
                     motion_blur: true,
                     map_msaa: false,
                     ps5_pro_tiers: false,
+                    gi_tier: GiTier::Default,
+                    rt_tier: RtTier::Default,
+                    shadow_tier: ShadowTier::Default,
+                    fog_tier: FogTier::Default,
+                    visual_tier_scale: VisualTierScale::Default,
                 },
             },
             GraphicsPreset::Medium => Values {
@@ -364,6 +564,11 @@ impl GraphicsPreset {
                     motion_blur: true,
                     map_msaa: false,
                     ps5_pro_tiers: false,
+                    gi_tier: GiTier::Default,
+                    rt_tier: RtTier::Default,
+                    shadow_tier: ShadowTier::Default,
+                    fog_tier: FogTier::Default,
+                    visual_tier_scale: VisualTierScale::Default,
                 },
             },
             GraphicsPreset::SeriesX | GraphicsPreset::Custom => Values {
@@ -393,6 +598,11 @@ impl GraphicsPreset {
                     motion_blur: true,
                     map_msaa: false,
                     ps5_pro_tiers: false,
+                    gi_tier: GiTier::Default,
+                    rt_tier: RtTier::Default,
+                    shadow_tier: ShadowTier::Default,
+                    fog_tier: FogTier::Default,
+                    visual_tier_scale: VisualTierScale::Default,
                 },
             },
             GraphicsPreset::Ps5Pro => Values {
@@ -422,6 +632,11 @@ impl GraphicsPreset {
                     motion_blur: true,
                     map_msaa: true,
                     ps5_pro_tiers: true,
+                    gi_tier: GiTier::Default,
+                    rt_tier: RtTier::Default,
+                    shadow_tier: ShadowTier::Default,
+                    fog_tier: FogTier::Default,
+                    visual_tier_scale: VisualTierScale::Default,
                 },
             },
             GraphicsPreset::Ultra => Values {
@@ -452,6 +667,11 @@ impl GraphicsPreset {
                     motion_blur: false,
                     map_msaa: true,
                     ps5_pro_tiers: false,
+                    gi_tier: GiTier::Default,
+                    rt_tier: RtTier::Default,
+                    shadow_tier: ShadowTier::Default,
+                    fog_tier: FogTier::Default,
+                    visual_tier_scale: VisualTierScale::Default,
                 },
             },
         }
