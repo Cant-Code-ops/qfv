@@ -11,6 +11,42 @@ pub(super) fn is_lds(i: &Inst) -> bool {
         && !(i.name().starts_with("ds_swizzle") || i.name().contains("permute"))
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static TEST_BOUNDS: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Whether dynamic LDS accesses are bounds-checked against the program's allocated LDS size
+/// (`VICTORY_SHADER_LDS_BOUNDS`; on unless `=0`).
+pub(crate) fn bounds_on() -> bool {
+    #[cfg(test)]
+    if let Some(on) = TEST_BOUNDS.with(|c| c.get()) {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VICTORY_SHADER_LDS_BOUNDS").as_deref() != Ok("0"))
+}
+
+/// A resolved LDS dword address with optional bounds check.
+enum LdsAddr {
+    /// Unchecked pointer (bounds checks disabled, or constant index statically in bounds).
+    Direct(V),
+    /// Dynamic pointer `p` valid only when `in_bounds` (`i1`) is true.
+    Checked { p: V, in_bounds: V },
+    /// Statically out of bounds: reads return `0`; writes and atomics are dropped.
+    OutOfBounds,
+}
+
+fn const_u32(m: &crate::emit::bitcode::Module, v: V) -> Option<u32> {
+    match v {
+        V::Const(c) => match m.consts[c as usize].1 {
+            crate::emit::bitcode::Const::Int(k) => Some(k as u32),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 impl Lower<'_> {
     /// LDS (thread-group shared memory) and `ds_swizzle`.
     pub(super) fn ds(&mut self, inst: &Inst, b: usize, i: usize) -> Result<(), Why> {
@@ -156,17 +192,6 @@ impl Lower<'_> {
             return Err("LDS the program does not allocate");
         }
         let a = self.vgprs(inst, addr.as_ref().ok_or("an LDS address")?, 1)?[0];
-        // shortcut: LDS addresses are taken as dword-aligned and in bounds
-        // (out-of-bounds console accesses read 0 and drop writes).
-        let dword = |l: &mut Self, bytes: u32| -> V {
-            let c = l.cur;
-            let o = l.s.m.i32(bytes);
-            let at = l.s.m.bin(c, Bin::Add, a, o);
-            let two = l.s.m.i32(2);
-            let index = l.s.m.bin(c, Bin::LShr, at, two);
-            let lds = l.s.lds();
-            l.s.m.element(c, lds, index)
-        };
         let width = |n: &str| match n.rsplit('_').next() {
             Some("b64") => 2,
             Some("b96") => 3,
@@ -199,7 +224,6 @@ impl Lower<'_> {
                 || name.ends_with("_d16_hi")
         });
         if let Some(bits) = sub {
-            let p = dword(self, offset);
             let o = self.s.m.i32(offset);
             let at = self.s.m.bin(c, Bin::Add, a, o);
             let three = self.s.m.i32(3);
@@ -208,7 +232,9 @@ impl Lower<'_> {
             let mask = self.s.m.i32((1u32 << bits) - 1);
             if name.starts_with("ds_read") {
                 let reg = dst_reg.ok_or("an LDS read result")?;
-                let w = self.s.m.load(c, p);
+                let p = self.lds_addr(a, offset, true);
+                let w = self.lds_load(p);
+                let c = self.cur;
                 let x = self.s.m.bin(c, Bin::LShr, w, sh);
                 let x = if base.contains("_i") {
                     let k = self.s.m.i32(32 - bits);
@@ -248,7 +274,12 @@ impl Lower<'_> {
                 let ones = self.s.m.i32(u32::MAX);
                 let keep = self.s.m.bin(c, Bin::Xor, m, ones);
                 use crate::emit::bitcode::Rmw;
-                let at = self.begin_guarded(guard);
+                let (p, cond) = match self.lds_addr(a, offset, false) {
+                    LdsAddr::OutOfBounds => return Ok(()),
+                    LdsAddr::Direct(p) => (p, guard),
+                    LdsAddr::Checked { p, in_bounds } => (p, Some(self.and_cond(guard, in_bounds))),
+                };
+                let at = self.begin_guarded(cond);
                 self.s.m.atomic(self.cur, Rmw::And, p, keep);
                 self.s.m.atomic(self.cur, Rmw::Or, p, x);
                 self.end_guarded(at, &[]);
@@ -267,8 +298,8 @@ impl Lower<'_> {
             let mut n = 0;
             for (off, w) in elements {
                 for k in 0..w {
-                    let p = dword(self, off + 4 * k);
-                    let x = self.s.m.load(self.cur, p);
+                    let p = self.lds_addr(a, off + 4 * k, true);
+                    let x = self.lds_load(p);
                     self.write(inst, Reg::V(reg + n), x, guard);
                     n += 1;
                 }
@@ -290,10 +321,31 @@ impl Lower<'_> {
                     stores.push((off + 4 * k as u32, x));
                 }
             }
+            if stores.len() == 1 {
+                let (off, x) = stores[0];
+                let (p, cond) = match self.lds_addr(a, off, false) {
+                    LdsAddr::OutOfBounds => return Ok(()),
+                    LdsAddr::Direct(p) => (p, guard),
+                    LdsAddr::Checked { p, in_bounds } => (p, Some(self.and_cond(guard, in_bounds))),
+                };
+                let at = self.begin_guarded(cond);
+                self.s.m.store(self.cur, p, x);
+                self.end_guarded(at, &[]);
+                return Ok(());
+            }
             let at = self.begin_guarded(guard);
             for (off, x) in stores {
-                let p = dword(self, off);
-                self.s.m.store(self.cur, p, x);
+                match self.lds_addr(a, off, false) {
+                    LdsAddr::OutOfBounds => {}
+                    LdsAddr::Direct(p) => {
+                        self.s.m.store(self.cur, p, x);
+                    }
+                    LdsAddr::Checked { p, in_bounds } => {
+                        let w_at = self.begin_guarded(Some(in_bounds));
+                        self.s.m.store(self.cur, p, x);
+                        self.end_guarded(w_at, &[]);
+                    }
+                }
             }
             self.end_guarded(at, &[]);
             return Ok(());
@@ -328,21 +380,37 @@ impl Lower<'_> {
             Some((_, v)) => self.i32_of(v).unwrap_or(self.s.m.i32(0)),
             None => self.s.m.i32(0),
         };
-        let p = dword(self, offset);
+        let zero = self.s.m.i32(0);
+        let (p, cond, oob_val) = match self.lds_addr(a, offset, false) {
+            LdsAddr::OutOfBounds => {
+                if let Some(reg) = dst_reg {
+                    self.write(inst, Reg::V(reg), zero, guard);
+                }
+                return Ok(());
+            }
+            LdsAddr::Direct(p) => (p, guard, outside),
+            LdsAddr::Checked { p, in_bounds } => {
+                let oob = match guard {
+                    Some(g) => self.s.m.select(self.cur, g, zero, outside),
+                    None => zero,
+                };
+                (p, Some(self.and_cond(guard, in_bounds)), oob)
+            }
+        };
         if let Some(max) = match op.as_str() {
             "max_f32" => Some(true),
             "min_f32" => Some(false),
             _ => None,
         } {
-            let at = self.begin_guarded(guard);
+            let at = self.begin_guarded(cond);
             let r = self.lds_float_min_max(p, v0, max);
-            let r = self.end_guarded(at, &[(r, outside)])[0];
+            let r = self.end_guarded(at, &[(r, oob_val)])[0];
             if let Some(reg) = dst_reg {
                 self.write(inst, Reg::V(reg), r, None);
             }
             return Ok(());
         }
-        let at = self.begin_guarded(guard);
+        let at = self.begin_guarded(cond);
         let r = match rmw {
             Some(op) => self.s.m.atomic(self.cur, op, p, v0),
             // Compare with data0, store data1.
@@ -351,11 +419,86 @@ impl Lower<'_> {
                 .m
                 .cmpxchg(self.cur, p, v0, v1.ok_or("an LDS compare")?),
         };
-        let r = self.end_guarded(at, &[(r, outside)])[0];
+        let r = self.end_guarded(at, &[(r, oob_val)])[0];
         if let Some(reg) = dst_reg {
             self.write(inst, Reg::V(reg), r, None);
         }
         Ok(())
+    }
+
+    /// Number of dwords belonging to the title's own LDS allocation (excluding any
+    /// trailing `exchange` or `wave_base` scratch dwords appended by the translator).
+    fn title_lds_dwords(&self) -> u32 {
+        let mut n = self.s.lds_dwords;
+        if let Some((at, ..)) = self.exchange {
+            n = n.min(at);
+        }
+        if let Some(at) = self.halves {
+            n = n.min(at);
+        }
+        n
+    }
+
+    /// Resolves LDS dword pointer for byte address `a + bytes`, optionally bounds-checking
+    /// against [`Self::title_lds_dwords`] (`VICTORY_SHADER_LDS_BOUNDS`).
+    /// When `clamp_for_read` is true, a dynamic out-of-bounds index is clamped to `0` so the
+    /// caller can issue a branchless `OpLoad` and select `0` when `!in_bounds`.
+    fn lds_addr(&mut self, a: V, bytes: u32, clamp_for_read: bool) -> LdsAddr {
+        let c = self.cur;
+        let bound = self.title_lds_dwords();
+        let check = bounds_on();
+        if check && bound == 0 {
+            return LdsAddr::OutOfBounds;
+        }
+        if let Some(base) = const_u32(&self.s.m, a) {
+            let idx = base.wrapping_add(bytes) >> 2;
+            if check && idx >= bound {
+                return LdsAddr::OutOfBounds;
+            }
+            let idx_v = self.s.m.i32(idx);
+            let lds = self.s.lds();
+            return LdsAddr::Direct(self.s.m.element(c, lds, idx_v));
+        }
+        let o = self.s.m.i32(bytes);
+        let at = self.s.m.bin(c, Bin::Add, a, o);
+        let two = self.s.m.i32(2);
+        let index = self.s.m.bin(c, Bin::LShr, at, two);
+        if !check {
+            let lds = self.s.lds();
+            return LdsAddr::Direct(self.s.m.element(c, lds, index));
+        }
+        let limit = self.s.m.i32(bound);
+        let in_bounds = self.s.m.cmp(c, pred::IULT, index, limit);
+        let idx = if clamp_for_read {
+            let z = self.s.m.i32(0);
+            self.s.m.select(c, in_bounds, index, z)
+        } else {
+            index
+        };
+        let lds = self.s.lds();
+        let p = self.s.m.element(c, lds, idx);
+        LdsAddr::Checked { p, in_bounds }
+    }
+
+    /// Loads one dword from a resolved LDS address, returning `0` when out of bounds.
+    fn lds_load(&mut self, addr: LdsAddr) -> V {
+        let c = self.cur;
+        match addr {
+            LdsAddr::Direct(p) => self.s.m.load(c, p),
+            LdsAddr::Checked { p, in_bounds } => {
+                let v = self.s.m.load(c, p);
+                let z = self.s.m.i32(0);
+                self.s.m.select(c, in_bounds, v, z)
+            }
+            LdsAddr::OutOfBounds => self.s.m.i32(0),
+        }
+    }
+
+    fn and_cond(&mut self, a: Option<V>, b: V) -> V {
+        match a {
+            Some(g) => self.s.m.bin(self.cur, Bin::And, g, b),
+            None => b,
+        }
     }
 
     /// `ds_max_f32` (`max`) or `ds_min_f32` on the LDS dword at `p` with

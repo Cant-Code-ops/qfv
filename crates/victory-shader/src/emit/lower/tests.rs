@@ -716,3 +716,140 @@ fn slot_view_finds_heap_and_table_views_through_the_table() {
     assert_ne!(off.dxil, on.dxil, "a table's view reads the table too");
     assert!(on.root_srvs.contains(&crate::emit::shader::SLOT_STRIDES));
 }
+
+fn lower_lds_spirv(words: &[u32], rsrc2: u32, bounds: bool) -> Vec<u32> {
+    let code: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+    let native = NativeProgram {
+        stage: HwStage::Cs,
+        wave64: false,
+        vgprs: 16,
+        layout: vec![],
+        used: vec![],
+        io: StageIo::Cs(ComputeIo {
+            rsrc2,
+            threads: [32, 1, 1],
+        }),
+        code,
+    };
+    let p = ir::build(&native.code, false, 16).unwrap();
+    let st = structure::structure(&p).unwrap();
+    let res = resource::track(&p, &native.layout, native.stage, Some(&st)).unwrap();
+    let io = io::raise(&p, &native).unwrap();
+    super::lds::TEST_BOUNDS.with(|c| c.set(Some(bounds)));
+    let (lowered, spv) =
+        crate::emit_spirv::capture_for_test(&crate::emit_spirv::SpirvLayout::default(), || {
+            lower(&Parts {
+                native: &native,
+                p: &p,
+                st: &st,
+                io: &io,
+                res: &res,
+                inputs: vec![],
+                outputs: vec![],
+                prims: vec![],
+                mesh_stride: 0,
+                geometry: None,
+            })
+        });
+    super::lds::TEST_BOUNDS.with(|c| c.set(None));
+    lowered.unwrap();
+    spv.unwrap().0
+}
+
+fn count_spv_op(words: &[u32], op: u16) -> usize {
+    let mut i = 5;
+    let mut n = 0;
+    while i < words.len() {
+        let len = (words[i] >> 16) as usize;
+        assert!(len > 0 && i + len <= words.len());
+        if (words[i] & 0xFFFF) as u16 == op {
+            n += 1;
+        }
+        i += len;
+    }
+    n
+}
+
+#[test]
+fn lds_bounds_static_in_bounds_zero_overhead() {
+    // v_mov_b32 v0, 0; v_mov_b32 v1, 7; ds_write_b32 v0, v1; ds_read_b32 v2, v0;
+    // ds_write_b32 v0, v2 offset:4; s_endpgm
+    let words = [
+        0x7E00_0280,
+        0x7E02_0287,
+        0xD834_0000,
+        0x0000_0100,
+        0xD8D8_0000,
+        0x0200_0000,
+        0xD834_0004,
+        0x0000_0200,
+        S_ENDPGM,
+    ];
+    let on = lower_lds_spirv(&words, 1 << 15, true);
+    let off = lower_lds_spirv(&words, 1 << 15, false);
+    assert_eq!(
+        count_spv_op(&on, 176 /* OpULessThan */),
+        count_spv_op(&off, 176)
+    );
+    assert_eq!(
+        count_spv_op(&on, 247 /* OpSelectionMerge */),
+        count_spv_op(&off, 247)
+    );
+    assert!(count_spv_op(&on, 62 /* OpStore */) >= 2);
+}
+
+#[test]
+fn lds_bounds_static_oob_dropped() {
+    // rsrc2 = 1 << 15 => 512 B (128 dwords). Byte offset 512 is OOB.
+    // v_mov_b32 v0, 512; v_mov_b32 v1, 7; ds_write_b32 v0, v1; ds_read_b32 v2, v0;
+    // v_mov_b32 v3, 0; ds_write_b32 v3, v2; s_endpgm
+    let words = [
+        0x7E00_02FF,
+        512,
+        0x7E02_0287,
+        0xD834_0000,
+        0x0000_0100,
+        0xD8D8_0000,
+        0x0200_0000,
+        0x7E06_0280,
+        0xD834_0000,
+        0x0000_0203,
+        S_ENDPGM,
+    ];
+    let on = lower_lds_spirv(&words, 1 << 15, true);
+    let off = lower_lds_spirv(&words, 1 << 15, false);
+    // OOB write and OOB read are dropped (only the in-bounds write of 0 to v3=0 remains).
+    assert_eq!(count_spv_op(&on, 62 /* OpStore */), 1);
+    assert_eq!(count_spv_op(&on, 61 /* OpLoad */), 0);
+    assert_eq!(count_spv_op(&off, 62 /* OpStore */), 2);
+    assert!(count_spv_op(&off, 61 /* OpLoad */) >= 1);
+}
+
+#[test]
+fn lds_bounds_dynamic_load_store_and_atomic_guarded() {
+    // Dynamic v0 (thread id):
+    // ds_write_b32 v0, v1; ds_read_b32 v2, v0; ds_write_b32 v0, v2 offset:4;
+    // ds_add_u32 v0, v1; s_endpgm
+    let words = [
+        0xD834_0000,
+        0x0000_0100, // ds_write_b32 v0, v1
+        0xD8D8_0000,
+        0x0200_0000, // ds_read_b32 v2, v0
+        0xD834_0004,
+        0x0000_0200, // ds_write_b32 v0, v2 offset:4
+        0xD800_0000,
+        0x0000_0100, // ds_add_u32 v0, v1
+        S_ENDPGM,
+    ];
+    let on = lower_lds_spirv(&words, 1 << 15, true);
+    let off = lower_lds_spirv(&words, 1 << 15, false);
+    // 4 dynamic LDS accesses at two offsets (v0+0 shared by write/read/atomic via GVN, plus v0+4).
+    assert_eq!(
+        count_spv_op(&on, 176 /* OpULessThan */),
+        count_spv_op(&off, 176) + 2
+    );
+    // Writes and atomic are guarded with OpSelectionMerge; read is branchless (clamped index + select 0).
+    assert!(count_spv_op(&on, 247 /* OpSelectionMerge */) >= count_spv_op(&off, 247) + 2);
+    // Read adds 2 OpSelect (clamp index + select 0 on OOB).
+    assert!(count_spv_op(&on, 169 /* OpSelect */) >= count_spv_op(&off, 169) + 2);
+}
