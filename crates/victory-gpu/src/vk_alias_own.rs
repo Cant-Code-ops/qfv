@@ -836,7 +836,8 @@ pub(crate) fn exclude_hdr_format(dxgi: u32) -> bool {
 /// Whether float HDR formats (`dxgi=10`, `dxgi=26`) are pooled, with a
 /// zero-clear on every takeover (`VICTORY_VK_ALIAS_HDR_ZERO_CLEAR`; unset: on
 /// cards of up to 17 GiB; `=0` off; `=1` on). `VICTORY_VK_ALIAS_EXCLUDE_HDR`
-/// still says which formats stay off the pool, where it is set.
+/// still says which formats stay off the pool, where it is set; unset,
+/// `dxgi=10` stays off it all the same ([`HDR_KEPT_OFF_CLEARED`]).
 ///
 /// They are kept off it for what their old bytes did to the picture
 /// ([`exclude_hdr_format`]). The clear takes those away. What is left of the
@@ -885,8 +886,29 @@ fn exclude_hdr_mask() -> u8 {
         }
         Some(mask)
     });
-    explicit.unwrap_or_else(|| if hdr_zero_clear_on() { 0 } else { HDR_DEFAULT })
+    explicit.unwrap_or_else(|| unset_exclude_hdr(hdr_zero_clear_on()))
 }
+
+/// What stays off the pool with `VICTORY_VK_ALIAS_EXCLUDE_HDR` unset:
+/// [`HDR_DEFAULT`], or with the zero-clear ([`hdr_zero_clear_on`]) only
+/// [`HDR_KEPT_OFF_CLEARED`].
+fn unset_exclude_hdr(zero_clear: bool) -> u8 {
+    if zero_clear {
+        HDR_KEPT_OFF_CLEARED
+    } else {
+        HDR_DEFAULT
+    }
+}
+
+/// R16G16B16A16_FLOAT (DXGI 10) stays off the pool where the others are
+/// pooled with a zero-clear. The title reads such a target in frames in
+/// which it has not written it since another target was bound over the same
+/// pages: on the console the picture is still there, and here the
+/// takeover's clear had made it black. The scene of the pause menu's
+/// character page was black seven frames in eight (Series S profile,
+/// 1920x1080, a 12 GB card). `VICTORY_VK_ALIAS_EXCLUDE_HDR=0` pools it
+/// again.
+const HDR_KEPT_OFF_CLEARED: u8 = 1 << 2;
 
 /// All [`HDR_FORMATS`].
 const HDR_ALL: u8 = (1 << HDR_FORMATS.len()) - 1;
@@ -2139,6 +2161,9 @@ mod tests {
         // Unset: RGBA16F (run 1664) and R11G11B10F (runs 2363/2364).
         assert_eq!(p(None), bit(10) | bit(26));
         assert_eq!(p(None), HDR_DEFAULT);
+        assert_eq!(unset_exclude_hdr(false), HDR_DEFAULT);
+        assert_eq!(unset_exclude_hdr(true), 1 << 2);
+        assert_eq!(HDR_FORMATS[2].0, 10);
         assert_eq!(p(Some("1")), HDR_ALL);
         assert_eq!(p(Some("10")), bit(10));
         assert_eq!(p(Some("10,26")), HDR_DEFAULT);

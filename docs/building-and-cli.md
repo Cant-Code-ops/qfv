@@ -243,7 +243,7 @@ Common switches:
 | `VICTORY_VK_W30_BDA_GROUP=0` | Ask for each 32-bit word that a shader reads through a root view's address whether it is inside the view, not once for the words of a row. The values are the same. The log counts the shaders changed (`vk bda_group`: `modules=`, `groups=`, `loads_coalesced=`), and a change of it makes the pipelines concerned anew |
 | `VICTORY_VK_SPARSE_COMPACT=0` | Do not move live pages out of thin blocks of the sparse pool when the card is nearly full |
 | `VICTORY_VK_MID_VRAM=0` | Give a 16 GB card the buffer sizes of a larger one (`VICTORY_VK_ALIAS_HDR_ZERO_CLEAR` then is off too) |
-| `VICTORY_VK_ALIAS_HDR_ZERO_CLEAR=0` | Keep the float HDR render targets off the shared target memory on cards of up to 17 GiB |
+| `VICTORY_VK_ALIAS_HDR_ZERO_CLEAR=0` | Keep the float HDR render targets off the shared target memory on cards of up to 17 GiB (16-bit float ones stay off it either way, unless `VICTORY_VK_ALIAS_EXCLUDE_HDR` says otherwise) |
 | `VICTORY_SHADER_SSA_IR=0` | Leave shaders as the SPIR-V emitter writes them, without the optimizing passes; `=-need,-hoist` turns single passes off (`flow`, `choose`, `number`, `need`, `retype`, `hoist`, `dead`). Works in release builds too; the shader cache keeps both apart |
 | `VICTORY_WAVE_LDS_SYNC=0` | Leave out the waits between the lanes of a console wave around thread-group memory, in groups that fit in one wave |
 | `VICTORY_AUDIO_CAPTURE=<file.wav>` | Record audio output |
