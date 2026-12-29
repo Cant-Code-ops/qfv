@@ -756,8 +756,16 @@ impl Inputs {
             .rposition(|u| u.seq < comp_seq)
             .or_else(|| (!self.upscales.is_empty()).then_some(0))
             .ok_or("no upscale this frame")?;
-        let comp = self.composites.drain(..=ci).last().expect("ci in bounds");
-        let up = self.upscales.drain(..=ui).last().expect("ui in bounds");
+        let comp = self
+            .composites
+            .drain(..=ci)
+            .next_back()
+            .expect("ci in bounds");
+        let up = self
+            .upscales
+            .drain(..=ui)
+            .next_back()
+            .expect("ui in bounds");
         Ok((comp, up))
     }
 }

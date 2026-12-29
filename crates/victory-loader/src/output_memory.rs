@@ -657,8 +657,10 @@ pub(crate) mod tests {
         assert_eq!(pools(&n), (Some(HEAVY_HEAP), Some(HEAVY_PAGES)));
         assert_eq!(HEAVY_HEAP, 3840 * MIB);
         assert_eq!(HEAVY_PAGES, 0x3800);
-        assert!(HEAVY_HEAP < HEAP_MAX);
-        assert!(HEAVY_PAGES > TABLE_PAGES);
+        const {
+            assert!(HEAVY_HEAP < HEAP_MAX);
+            assert!(HEAVY_PAGES > TABLE_PAGES);
+        }
         let edits = pool_edits(&n, Some(0xb10_0000)).unwrap();
         assert_eq!(edits.len(), 6);
         assert_eq!(edits[0].2, HEAVY_HEAP.to_le_bytes());
