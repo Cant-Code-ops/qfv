@@ -148,6 +148,7 @@ fn each_fault_is_survived() {
             "reflect-double-free",
             "range-lock",
             "element-pool",
+            "highlight-masks",
             "weather",
             "rain",
             "rain-range",

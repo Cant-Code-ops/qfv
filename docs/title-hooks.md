@@ -298,23 +298,28 @@ above. It changes the picture: that is what it is for.
 
 The title draws what it highlights (the focus view's objects, a throw's arc, a
 scanned vehicle, a shop's weapon) into two masks at the scene's size, and its
-composite reads two masks at the output's size. FidelityFX's render fills the
-larger pair from the smaller as its last step, and a Series S console always
-upscales with FidelityFX. Here a Series S profile upscales with the title's own
-upscaler unless DLSS is on, and that render has no such step: the composite read
-masks that nothing had written, which showed other render targets' contents
-over the picture. The own upscaler's render now ends with that step when the
-console is a Series S. Series X, FidelityFX and DLSS are as they were.
+composite reads two masks at the output's size. On a Series S profile with the
+title's own upscaler (for example 1280×720 to 1920×1080), the title runs
+`TAA2U:CS_TAA2_Resolve` at full output size, and that shader already computes
+both temporally resolved highlight masks at output resolution. However,
+`bind_mask_resources` saw that render and post-process sizes differed and bound
+the shader's output UAVs (`u17`/`u19`) to the smaller scene-size scratch
+textures instead of the output-size targets, leaving the composite to read
+unwritten memory.
 
-The step upscales the masks against their history and then keeps its result as
-the next frame's history. The own upscaler's render keeps that history as well,
-part way through, which here came before the step: the step then worked against
-a stale history and the highlights' edges came out in steps. On a Series S the
-render's own keeping is left out, so the step's is the only one.
+When the console is a Series S and the own upscaler is upscaling, the hook
+directs `TAA2U`'s mask UAVs straight to the full-resolution output masks
+(`[scene+0x78]` and `[scene+0x90]`), populates the untouched scene-size scratch
+textures with `CS_TAA2_EntityMask` before `CS_TAA2_CopyEntityMask` updates
+next frame's scene-size history (avoiding both a GPU WAW race on the scratch
+UAVs and the lower-resolution bilinear upscale pass), and transitions the
+output masks back to SRV state for the composite. Series X, FidelityFX and DLSS
+are unchanged.
 
-Seen on the Series S profile at 1920x1080 with the scene at 1280x720: the focus
-view's highlights are drawn as they are with DLSS on, and the frame rate at the
-30 fps cap did not change.
+Initially diagnosed and fixed by [@Aspect12](https://github.com/Aspect12)
+([#25](https://github.com/lewisdoesstuff/QFV/pull/25)), then upgraded to write
+the full-resolution masks directly from `TAA2U` without the scratch-UAV race or
+720p→1080p bilinear stretch.
 
 ### Fixes: the weather
 
