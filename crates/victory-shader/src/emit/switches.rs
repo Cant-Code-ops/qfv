@@ -176,6 +176,9 @@ pub(super) const TRANSLATION_SWITCHES: &[&str] = &[
     "VICTORY_SHADER_SKIP_EDGES",
     "VICTORY_VK_ROOT_CBV_A16",
     "VICTORY_VK_HEAP_CBV_VEC4",
+    // Issue #5/#9: bounds-check dynamic LDS accesses against the program's allocated LDS size
+    // (`lower/lds.rs`; on unless `=0`).
+    "VICTORY_SHADER_LDS_BOUNDS",
 ];
 
 /// For a cube sample with gradients: whether its level is log2 of the
